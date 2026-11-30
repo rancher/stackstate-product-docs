@@ -283,21 +283,21 @@ If you're unsure whether a value is custom or auto-generated, compare it against
 [#carry-over-credentials]
 ==== Carry over the generated credentials
 
-The `suse-observability-values` chart generated the admin password and the receiver API key when you did not provide them. Carry both over, so they stay the same after the upgrade:
+The `suse-observability-values` chart generated the admin password and the receiver API key when you did not provide them. Carry both over, so they stay the same after the upgrade. Read them from the Secrets in the cluster, which works for both Helm and Argo CD installations:
 
 [,bash]
 ----
-helm get values suse-observability -n suse-observability -o yaml > current-values.yaml
-
-# Admin password, stored as a bcrypt hash: set it as global.suseObservability.adminPasswordBcrypt
-yq '.stackstate.authentication.adminPassword' current-values.yaml
+# Admin password hash: set it as global.suseObservability.adminPasswordBcrypt
+kubectl get secret suse-observability-auth -n suse-observability -o jsonpath='{.data.default_password}' | base64 -d
 
 # Receiver API key: set it as global.suseObservability.receiverApiKey
-yq '.stackstate.apiKey.key' current-values.yaml
+kubectl get secret suse-observability-api-key -n suse-observability -o jsonpath='{.data.API_KEY}' | base64 -d
 ----
 
-* *Admin password:* one of `adminPassword` or `adminPasswordBcrypt` is required. If you set a different password, the admin password changes on upgrade.
-* *Receiver API key:* if you do not set `receiverApiKey`, the chart keeps the key stored in the cluster. Tools that render the chart without cluster access, such as Argo CD, do not see the stored key, so set it explicitly there. Agents that use a service token are not affected.
+The Secret names start with the Helm release name; replace `suse-observability` if you used a different release name.
+
+* *Admin password:* one of `adminPassword` or `adminPasswordBcrypt` is required. If you set a different password, the admin password changes on upgrade. Older installations can store the password as an MD5 hash (32 hexadecimal characters). `adminPasswordBcrypt` does not accept an MD5 hash, and setting it as `adminPassword` makes the hash itself the password. In that case, set a new password with `adminPassword`.
+* *Receiver API key:* always set `receiverApiKey` when you migrate. Up to and including version 2.13.1, the chart does not reuse the stored key in global mode, so leaving it unset removes the key from the cluster and agents that use it stop sending data without any error during the upgrade. Agents that use a service token are not affected.
 
 [#create-new-values-file]
 === Step 3: Create new values file
@@ -330,7 +330,7 @@ global:
     # Generate with: htpasswd -bnBC 10 "" "your-password" | tr -d ':\n'
     # adminPasswordBcrypt: "$2a$10$..."
 
-    # Optional: Receiver API key. On upgrade, the key stored in the cluster is kept when this is not set.
+    # Required when migrating: the receiver API key your agents use. See "Carry over the generated credentials".
     receiverApiKey: "your-receiver-api-key"
 
     # Optional: Affinity configuration
@@ -543,8 +543,8 @@ stackstate:
 
 The built-in sizing profiles differ from the values that the `suse-observability-values` chart generated:
 
-* *HA profiles:* the Kafka transaction state replication factor goes from 1 to 2, and more components get pod anti-affinity. Pods can stay `Pending` on clusters with fewer nodes than replicas; see <<_pods_stuck_in_pending_state,Pods stuck in Pending state>>.
-* *`4000-ha`:* HDFS runs 5 data nodes instead of 3, with a replication factor of 3 instead of 2. Make sure the cluster has the nodes and storage for this before you upgrade.
+* *HA profiles:* the Kafka transaction state replication factor goes from 1 to 2. This only applies when the topic is created, so existing installations keep a replication factor of 1. More single-replica components get pod anti-affinity, which does not add scheduling requirements.
+* *`4000-ha`:* HDFS runs 5 data nodes instead of 3, with a replication factor of 3 instead of 2. With hard anti-affinity this needs at least 5 nodes and storage for the new volumes, otherwise the new data nodes stay `Pending`; see <<_pods_stuck_in_pending_state,Pods stuck in Pending state>>.
 * *Image registry:* set `global.imageRegistry` explicitly to the registry you used before, such as `registry.rancher.com`.
 
 Before you upgrade, render both configurations with `helm template` and compare them.
