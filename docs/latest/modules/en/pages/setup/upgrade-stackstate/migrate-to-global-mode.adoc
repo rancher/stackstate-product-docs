@@ -12,33 +12,6 @@ This guide explains how to migrate from the legacy two-step installation using t
 Starting from version {next-release-version}, the `suse-observability-values` chart is no longer supported and `global.suseObservability.sizing.profile` is required. Rendering the `suse-observability-values` chart fails, and so does installing or upgrading the `suse-observability` chart without a sizing profile. Migrate before you upgrade to version {next-release-version}.
 ====
 
-=== Legacy installation (No longer supported)
-
-The old installation method required two steps:
-
-. Generate values files using the `suse-observability-values` chart
-. Install the `suse-observability` chart with the generated values
-
-[,text]
-----
-# Step 1: Generate values
-helm template suse-observability-values suse-observability/suse-observability-values \
-  --set license="YOUR-LICENSE-KEY" \
-  --set baseUrl="https://observability.example.com" \
-  --set sizing.profile="150-ha" \
-  --set adminPassword="your-password" \
-  --set pullSecret.username="registry-user" \
-  --set pullSecret.password="registry-pass" \
-  > generated-values.yaml
-
-# Step 2: Install with generated values
-helm install suse-observability suse-observability/suse-observability \
-  -f generated-values.yaml \
-  -n suse-observability
-----
-
-=== New installation
-
 The new method uses a single values file with `global.suseObservability` configuration:
 
 [,text]
@@ -543,9 +516,9 @@ stackstate:
 
 The built-in sizing profiles differ from the values that the `suse-observability-values` chart generated:
 
-* *HA profiles:* the Kafka transaction state replication factor goes from 1 to 2. This only applies when the topic is created, so existing installations keep a replication factor of 1. More single-replica components get pod anti-affinity, which does not add scheduling requirements.
+* *HA profiles:* the Kafka transaction state replication factor goes from 1 to 2. The upgrade raises it on the existing topic, so no action is needed. More single-replica components get pod anti-affinity, which does not add scheduling requirements.
 * *`4000-ha`:* HDFS runs 5 data nodes instead of 3, with a replication factor of 3 instead of 2. With hard anti-affinity this needs at least 5 nodes and storage for the new volumes, otherwise the new data nodes stay `Pending`; see <<_pods_stuck_in_pending_state,Pods stuck in Pending state>>.
-* *Image registry:* set `global.imageRegistry` explicitly to the registry you used before, such as `registry.rancher.com`.
+* *Air-gapped installations:* keep `global.imageRegistry` set to your private registry; see xref:/k8s-suse-rancher-prime-air-gapped.adoc[Installing {stackstate-product-name} in Air-Gapped Mode].
 
 Before you upgrade, render both configurations with `helm template` and compare them.
 
