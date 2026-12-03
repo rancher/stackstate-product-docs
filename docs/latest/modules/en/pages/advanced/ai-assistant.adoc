@@ -407,6 +407,8 @@ If you lose the Secret, create a new key pair and restart the pods. AI operation
 
 {stackstate-product-name} and AI Assistant read the keys only when they start. After you change the Secret, restart the pods.
 
+A restart of the `ai-assistant` StatefulSet stops all AI operations in progress. Change the keys when few users run AI operations, for example in a maintenance window.
+
 To replace the keys, or to revoke the current key:
 
 . Create a new key pair with a new `kid`. See <<ai-assistant-own-keys,Use your own signing keys>>.
@@ -421,15 +423,15 @@ kubectl rollout restart statefulset/suse-observability-ai-assistant --namespace 
 
 After the restart, {stackstate-product-name} rejects tokens signed with a removed key. AI operations in progress fail. Users can start a new AI operation.
 
-To replace the keys without failed AI operations, do a planned rotation:
+A planned rotation keeps the issued tokens valid during the change. It still restarts AI Assistant two times, and each restart stops the AI operations in progress:
 
 . Add the new public key to `jwks.json`. Keep the old public key. Do not change `private-key.pem` and `active-kid`.
-. Restart the pods.
+. Restart the `server` or `api` Deployment and the `ai-assistant` StatefulSet.
 . Replace `private-key.pem` with the new private key, and set `active-kid` to the new `kid`.
-. Restart the pods.
+. Restart the `server` or `api` Deployment. Do not restart the `ai-assistant` StatefulSet.
 . Wait for the operation time limit plus 2 minutes.
 . Remove the old public key from `jwks.json`.
-. Restart the pods.
+. Restart the `server` or `api` Deployment and the `ai-assistant` StatefulSet.
 
 == Configure MCP and AI Assistant
 
