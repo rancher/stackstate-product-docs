@@ -1,7 +1,7 @@
 = AI Assistant & MCP Server
 :description: Enable or configure the AI Assistant and MCP server so external tools and the in-product assistant can use AI capabilities
 :page-languages: [en, de, es, fr, ja, pt, zh]
-:revdate: 2026-07-22
+:revdate: 2026-12-03
 :page-revdate: {revdate}
 
 {stackstate-product-name} provides two related AI capabilities that you enable through Helm values. Both are disabled by default in self-hosted installations:
@@ -288,6 +288,149 @@ sts rbac describe-permissions --subject ai-users
 
 If you manage access through Rancher RBAC, the permission maps to resource `ai` with verb `execute` in the `instance.observability.cattle.io` API group.
 
+[#ai-assistant-permissions]
+== AI Assistant permissions and task tokens
+
+AI Assistant acts with the permissions of the user who starts the conversation. It can only read the data that this user can read. If the user's session uses an assumed role, AI Assistant uses only that role.
+
+For each AI operation, {stackstate-product-name} creates a short-lived signed token, the task token. AI Assistant reads data from {stackstate-product-name} with this token. Users do not need a personal API token.
+
+A task token expires 2 minutes after the operation time limit and is not renewed. When an AI operation reaches the time limit, it stops. To continue, send a new message. This starts a new operation with a new token.
+
+{stackstate-product-name} records the roles of the user when the operation starts. Role changes apply to the next operation.
+
+[#ai-assistant-operation-timeout]
+=== Configure the operation time limit
+
+`ai.assistant.taskToken.operationTimeout` sets the maximum duration of one AI operation, including the handoffs between agents.
+
+* Default: `30m`.
+* Maximum: `2h`.
+* Units: `h`, `m` and `s`, for example `45m` or `1h30m`.
+
+[,yaml]
+----
+ai:
+  assistant:
+    enabled: true
+    taskToken:
+      operationTimeout: 45m
+----
+
+[#ai-assistant-signing-keys]
+=== Signing keys for task tokens
+
+{stackstate-product-name} signs task tokens with a private key. AI Assistant and {stackstate-product-name} verify the tokens with the related public keys. A Kubernetes Secret stores the keys in these entries:
+
+[cols="1,3",options="header"]
+|===
+| Key | Content
+
+| `private-key.pem`
+| The EC P-256 private key in PKCS#8 PEM format.
+
+| `jwks.json`
+| A JSON Web Key Set (JWKS) with the public keys that are trusted. Each key has `alg` `ES256` and a unique `kid`.
+
+| `active-kid`
+| The `kid` of the key that signs new tokens. This `kid` must be in `jwks.json`.
+|===
+
+Only the `server` pod, or the `api` pod when it exists, gets the private key. The file has mode `0440`, so the process reads it through the pod `fsGroup`. The chart sets `fsGroup` by default, and OpenShift sets one automatically. If you disable the security context, make sure that the pod still gets an `fsGroup`. If {stackstate-product-name} cannot read the private key, it does not start.
+
+[#ai-assistant-default-keys]
+==== Keys created by the Helm chart
+
+By default, a Helm pre-install and pre-upgrade hook creates the Secret `suse-observability-ai-task-token` in the release namespace, if it does not exist.
+
+* Upgrades do not change the Secret or its keys.
+* `helm uninstall` does not remove the Secret. Delete it manually.
+* With Argo CD (`deployment.compatibleWithArgoCD: true`), the hook runs as a PreSync hook.
+* With `helm --no-hooks`, the hook does not run. Create the Secret before you install or upgrade. See <<ai-assistant-own-keys,Use your own signing keys>>.
+
+[#ai-assistant-own-keys]
+==== Use your own signing keys
+
+To use your own keys, create a Secret with the keys `private-key.pem`, `jwks.json` and `active-kid` in the release namespace. Then set `ai.assistant.taskToken.fromExternalSecret.name` to the name of that Secret. When this value is set, the chart does not create a Secret.
+
+[,yaml]
+----
+ai:
+  assistant:
+    enabled: true
+    taskToken:
+      fromExternalSecret:
+        name: ai-task-token-keys
+----
+
+The Secret must exist before you run `helm install` or `helm upgrade`.
+
+This example creates a key pair with `openssl` and `jq`. It uses the RFC 7638 JWK thumbprint of the public key as the `kid`. Any other unique value also works.
+
+[,bash]
+----
+# Create the EC P-256 private key in PKCS#8 PEM format
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out private-key.pem
+
+# Get the X and Y coordinates of the public key (the last 64 bytes of the DER public key)
+openssl pkey -in private-key.pem -pubout -outform DER > public.der
+b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+x=$(tail -c 64 public.der | head -c 32 | b64url)
+y=$(tail -c 32 public.der | b64url)
+
+# Calculate the RFC 7638 thumbprint as the kid
+kid=$(printf '{"crv":"P-256","kty":"EC","x":"%s","y":"%s"}' "$x" "$y" | openssl dgst -sha256 -binary | b64url)
+
+# Create jwks.json and active-kid
+jq -cn --arg x "$x" --arg y "$y" --arg kid "$kid" \
+  '{keys: [{kty: "EC", crv: "P-256", x: $x, y: $y, kid: $kid, alg: "ES256", use: "sig"}]}' > jwks.json
+printf '%s' "$kid" > active-kid
+
+# Create the Secret
+kubectl create secret generic ai-task-token-keys --namespace suse-observability \
+  --from-file=private-key.pem \
+  --from-file=jwks.json \
+  --from-file=active-kid
+----
+
+After you create the Secret, delete the local files. Keep the private key secret.
+
+[#ai-assistant-backup-keys]
+==== Back up the signing keys
+
+The {stackstate-product-name} backups do not include Kubernetes Secrets. Back up the signing key Secret separately, for example with your Helm values.
+
+If you lose the Secret, create a new key pair and restart the pods. AI operations in progress fail. New AI operations work after the restart. See <<ai-assistant-replace-keys,Replace or revoke the signing keys>>.
+
+[#ai-assistant-replace-keys]
+==== Replace or revoke the signing keys
+
+{stackstate-product-name} and AI Assistant read the keys only when they start. After you change the Secret, restart the pods.
+
+To replace the keys, or to revoke the current key:
+
+. Create a new key pair with a new `kid`. See <<ai-assistant-own-keys,Use your own signing keys>>.
+. Replace the contents of the Secret. Put only the new public key in `jwks.json`. This revokes the old key.
+. Restart the `server` Deployment and the `ai-assistant` StatefulSet. If your installation has an `api` Deployment, restart it instead of the `server` Deployment.
++
+[,bash]
+----
+kubectl rollout restart deployment/suse-observability-server --namespace suse-observability
+kubectl rollout restart statefulset/suse-observability-ai-assistant --namespace suse-observability
+----
+
+After the restart, {stackstate-product-name} rejects tokens signed with a removed key. AI operations in progress fail. Users can start a new AI operation.
+
+To replace the keys without failed AI operations, do a planned rotation:
+
+. Add the new public key to `jwks.json`. Keep the old public key. Do not change `private-key.pem` and `active-kid`.
+. Restart the pods.
+. Replace `private-key.pem` with the new private key, and set `active-kid` to the new `kid`.
+. Restart the pods.
+. Wait for the operation time limit plus 2 minutes.
+. Remove the old public key from `jwks.json`.
+. Restart the pods.
+
 == Configure MCP and AI Assistant
 
 Most AI Assistant settings should stay at their chart defaults. In particular, it is recommended not to change internal connectivity settings, such as listen addresses, service ports, or the built-in environment variables unless you have explicit guidance for your deployment.
@@ -301,6 +444,8 @@ In practice, the most important settings are:
 * `stackstate.components.mcp.resources` to size the MCP server
 * `stackstate.components.aiAssistant.resources` to size the AI Assistant backend
 * `stackstate.components.aiAssistant.serviceAccount.annotations` to attach an AWS IAM role for Bedrock access
+* `ai.assistant.taskToken.operationTimeout` to set the time limit of one AI operation. See <<ai-assistant-operation-timeout,Configure the operation time limit>>.
+* `ai.assistant.taskToken.fromExternalSecret.name` to use your own task token signing keys. See <<ai-assistant-own-keys,Use your own signing keys>>.
 
 === MCP configuration
 
