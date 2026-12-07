@@ -1,7 +1,7 @@
 = AI Assistant & MCP Server
 :description: Enable or configure the AI Assistant and MCP server so external tools and the in-product assistant can use AI capabilities
 :page-languages: [en, de, es, fr, ja, pt, zh]
-:revdate: 2026-12-03
+:revdate: 2026-12-07
 :page-revdate: {revdate}
 
 {stackstate-product-name} provides two related AI capabilities that you enable through Helm values. Both are disabled by default in self-hosted installations:
@@ -317,6 +317,27 @@ ai:
       operationTimeout: 45m
 ----
 
+[#ai-assistant-token-size]
+=== Configure the task token size limit
+
+A task token contains the roles of the user. `ai.assistant.taskToken.maxTokenBytes` sets the maximum size of a task token. When a token is larger, AI Assistant cannot start the operation for that user.
+
+* Default: `8000` bytes. This is enough for about 100 roles with names of 50 characters.
+* Range: `1024` to `32768`.
+
+Increase the value when users have very many roles. Each role adds about 4/3 of its name length plus 4 bytes. {stackstate-product-name} and AI Assistant both use this value.
+
+[,yaml]
+----
+ai:
+  assistant:
+    enabled: true
+    taskToken:
+      maxTokenBytes: 16384
+----
+
+If a service mesh or proxy sits between {stackstate-product-name}, AI Assistant and the MCP server, its request header limit must allow tokens of this size. For example, nginx allows 8 KB per header by default, and Envoy allows 60 KB for all headers together.
+
 [#ai-assistant-signing-keys]
 === Signing keys for task tokens
 
@@ -338,7 +359,7 @@ ai:
 
 Only the `server` pod, or the `api` pod when it exists, gets the private key. The file has mode `0440`, so the process reads it through the pod `fsGroup`. The chart sets `fsGroup` by default, and OpenShift sets one automatically. If you disable the security context, make sure that the pod still gets an `fsGroup`.
 
-When AI Assistant is enabled, the `server` pod, or the `api` pod, does not start if it cannot read valid signing keys. The {stackstate-product-name} UI and API are then not available, not only AI Assistant. To recover, repair the Secret, or disable AI Assistant.
+If {stackstate-product-name} cannot read valid signing keys, it still starts, but AI Assistant cannot start new conversations or messages. The `server` pod, or the `api` pod, logs an error that starts with `AI Assistant is not available`, and the metric `stackstate_ai_task_tokens_unavailable` is `1`. To recover, repair the Secret and restart the pod.
 
 [#ai-assistant-default-keys]
 ==== Keys created by the Helm chart
