@@ -291,7 +291,7 @@ If you manage access through Rancher RBAC, the permission maps to resource `ai` 
 [#ai-assistant-permissions]
 == AI Assistant permissions and task tokens
 
-AI Assistant acts with the permissions of the user who starts the conversation. It can only read the data that this user can read. If the user's session uses an assumed role, AI Assistant uses only that role.
+AI Assistant acts with the permissions of the user who starts the conversation. It uses the same permissions as the user's current session, so it can only read the data that this user can read.
 
 For each AI operation, {stackstate-product-name} creates a short-lived signed token, the task token. AI Assistant reads data from {stackstate-product-name} with this token. Users do not need a personal API token.
 
@@ -336,7 +336,9 @@ ai:
 | The `kid` of the key that signs new tokens. This `kid` must be in `jwks.json`.
 |===
 
-Only the `server` pod, or the `api` pod when it exists, gets the private key. The file has mode `0440`, so the process reads it through the pod `fsGroup`. The chart sets `fsGroup` by default, and OpenShift sets one automatically. If you disable the security context, make sure that the pod still gets an `fsGroup`. If {stackstate-product-name} cannot read the private key, it does not start.
+Only the `server` pod, or the `api` pod when it exists, gets the private key. The file has mode `0440`, so the process reads it through the pod `fsGroup`. The chart sets `fsGroup` by default, and OpenShift sets one automatically. If you disable the security context, make sure that the pod still gets an `fsGroup`.
+
+When AI Assistant is enabled, the `server` pod, or the `api` pod, does not start if it cannot read valid signing keys. The {stackstate-product-name} UI and API are then not available, not only AI Assistant. To recover, repair the Secret, or disable AI Assistant.
 
 [#ai-assistant-default-keys]
 ==== Keys created by the Helm chart
@@ -345,7 +347,6 @@ By default, a Helm pre-install and pre-upgrade hook creates the Secret `suse-obs
 
 * Upgrades do not change the Secret or its keys.
 * `helm uninstall` does not remove the Secret. Delete it manually.
-* With Argo CD (`deployment.compatibleWithArgoCD: true`), the hook runs as a PreSync hook.
 * With `helm --no-hooks`, the hook does not run. Create the Secret before you install or upgrade. See <<ai-assistant-own-keys,Use your own signing keys>>.
 
 [#ai-assistant-own-keys]
