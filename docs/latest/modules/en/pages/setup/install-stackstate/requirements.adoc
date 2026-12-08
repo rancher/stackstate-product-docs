@@ -176,27 +176,26 @@ For more details on the defaults used, see the page xref:/setup/install-stacksta
 
 === Namespace resource limits
 
-It isn't recommended to set a ResourceQuota as this can interfere with resource requests. The resources required by SUSE Observability will vary according to the features used, configured resource limits and dynamic usage patterns, such as Deployment or DaemonSet scaling.
+It is not recommended to set a ResourceQuota as this can interfere with resource requests. The resources required by SUSE Observability will vary according to the features used, configured resource limits and dynamic usage patterns, such as Deployment or DaemonSet scaling.
 
-If it's necessary to set a ResourceQuota for your implementation, the namespace resource limit should be set to match the node xref:/setup/install-stackstate/requirements.adoc#_resource_requirements[sizing requirements].
+If it is necessary to set a ResourceQuota for your implementation, the namespace resource limit should be set to match the node xref:/setup/install-stackstate/requirements.adoc#_resource_requirements[sizing requirements].
 
-==== Sizing examples
+==== Sizing example
 
-The examples below show how to estimate the size of the Kubernetes environment being observed and select a {stackstate-product-name} sizing profile. Use the observed nodes' vCPU and memory to calculate their equivalent `Default Nodes` (4 vCPU and 16 GB each).
+To select a sizing profile, calculate the observed environment's size in `Default Nodes`. A `Default Node` represents 4 vCPUs and 16 GB of memory. For example, an observed Kubernetes node with 12 vCPUs and 48 GB of memory counts as 3 `Default Nodes`.
 
-===== Cloud-hosted Kubernetes cluster
+The `150-ha` profile supports up to 150 `Default Nodes`. It requires 49.8 vCPUs and 130.7 GB of memory.
 
-Suppose you monitor 40 cloud instances, each with 8 vCPUs and 32 GB
-of memory. Each instance equals 2 `Default Nodes`, so the observed
-environment totals 80 `Default Nodes`.
+Suppose the cluster running {stackstate-product-name} uses hosts with 8 vCPUs and 16 GB of memory each. Each host's operating system and default running DaemonSets consume 1 vCPU and 1 GB of memory, leaving 7 vCPUs and 15 GB per host.
 
-For production, you can choose the `150-ha` profile as it supports up to 150 `Default Nodes` and provides high availability. Its listed requests
-are 49.8 CPUs and 130.7 GiB of memory across the cluster running
-{stackstate-product-name}.
+Using these figures, calculate which resource is more constrained:
 
-===== On-premises cluster with overcommitted guest VMs
+[source,text]
+----
+round_up(max(130.7 / 15, 49.8 / 7)) = 9 nodes
+----
 
-{need example here}
+Add one extra node for upgrades, rolling restarts, and general imbalance in workload distribution. This makes the initial cluster size 10 nodes.
 
 [#client-browser]
 == Client (browser)
