@@ -1,5 +1,5 @@
 = AI Assistant signing keys
-:description: Back up, replace or revoke the keys that sign the AI Assistant task tokens
+:description: Manage, replace or revoke the keys that sign the AI Assistant task tokens
 :page-languages: [en]
 :revdate: 2026-12-07
 :page-revdate: {revdate}
@@ -29,18 +29,21 @@ If {stackstate-product-name} cannot read valid signing keys, it still starts, bu
 [#ai-assistant-default-keys]
 == Keys created by the Helm chart
 
-By default, a Helm pre-install and pre-upgrade hook creates the Secret `suse-observability-ai-task-token` in the release namespace, if it does not exist.
+By default, a Helm pre-install and pre-upgrade hook creates the Secret `suse-observability-ai-task-token` in the release namespace, if it does not exist. You can also use your own keys. See xref:/setup/security/external-secrets.adoc#ai-assistant-own-keys[Getting the AI Assistant signing keys from an external secret].
 
 * Upgrades do not change the Secret or its keys.
 * `helm uninstall` does not remove the Secret. Delete it manually.
 * With `helm --no-hooks`, the hook does not run. Create the Secret before you install or upgrade. See xref:/setup/security/external-secrets.adoc#ai-assistant-own-keys[Getting the AI Assistant signing keys from an external secret].
 
 [#ai-assistant-backup-keys]
-== Back up the signing keys
+== Signing keys and backups
 
-The {stackstate-product-name} backups do not include Kubernetes Secrets. Back up the signing key Secret separately, for example with your Helm values.
+The {stackstate-product-name} backups do not include the signing key Secret. A backup of the Secret is not necessary. If the Secret is missing, `helm upgrade` creates new keys:
 
-If you lose the Secret, create a new key pair and restart the pods. AI operations in progress fail. New AI operations work after the restart. See <<ai-assistant-replace-keys,Replace or revoke the signing keys>>.
+* After a restore to a different cluster, the Secret exists before the pods start. No other step is necessary.
+* In a running installation, the pods keep the old keys. After `helm upgrade`, restart the `server` or `api` Deployment and the `ai-assistant` StatefulSet. See <<ai-assistant-replace-keys,Replace or revoke the signing keys>>. AI operations in progress fail.
+
+If you use your own keys with `ai.assistant.taskToken.fromExternalSecret.name`, you manage the Secret.
 
 [#ai-assistant-replace-keys]
 == Replace or revoke the signing keys
