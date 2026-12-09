@@ -61,6 +61,12 @@ output:
       - source: <cel-string>
         pattern: regex
         target: string
+    properties:                     # Optional
+      - source: <cel-string>
+        target: string
+      - source: <cel-map>
+        pattern: regex
+        target: string
     configuration: <cel-expression> # Optional
     status:        <cel-expression> # Optional
   optional:                         # Optional (besides being optional on the schema, optional means that if any expression under `optional` fails, the mapping will continue, but without the failed expression/field)
@@ -68,6 +74,12 @@ output:
     additionalIdentifiers:          # Optional
       - <cel-string>
     tags:                           # Optional
+      - source: <cel-string>
+        target: string
+      - source: <cel-map>
+        pattern: regex
+        target: string
+    properties:                     # Optional
       - source: <cel-string>
         target: string
       - source: <cel-map>
@@ -484,6 +496,45 @@ Example with multiple capture groups:
 ----
 
 In regex-based mappings, capture groups are substituted into the target.
+
+==== Property mappings
+
+NOTE: Property mappings require SUSE Observability {next-release-version} or later.
+
+Component mappings may define property mappings to store derived values as component properties. Property mappings use the same `source`, `target` and `pattern` fields as <<Tag mappings,tag mappings>>, with the same direct and regex-based forms and the same rules for the type of `source`. Property values are always stored as strings.
+
+Use properties instead of tags for values that are not useful to search for:
+
+* Tags are indexed and can be used to find components, for example with STQL. Properties are not indexed.
+* Properties are available to component presentations and monitors as `properties['<key>']`, so they can show or use values from the configuration or status of a component without loading its full source data.
+* Metric-like values, such as a number of restarts or ready containers, belong in properties rather than tags.
+
+**Direct mapping**
+
+[,yaml]
+----
+properties:
+  - source: "log.body['status']['readyReplicas']"
+    target: "readyReplicas"
+----
+Given: `log.body: { 'status': { 'readyReplicas': 3 } }`
+
+Result: the component has the property `readyReplicas` with value `3`.
+
+**Regex-based extraction**
+
+[,yaml]
+----
+properties:
+  - source: "log.body['spec']['selector']"
+    pattern: "(.*)"
+    target: "selector_${1}"
+----
+Given: `log.body: { 'spec': { 'selector': { 'app': 'cart', 'tier': 'web' } } }`
+
+Result: the component has the properties `selector_app` with value `cart` and `selector_tier` with value `web`.
+
+When the same property key is produced under both `required` and `optional`, the value from `required` is used.
 
 == CEL expression (`<cel-*>`) explanation:
 
