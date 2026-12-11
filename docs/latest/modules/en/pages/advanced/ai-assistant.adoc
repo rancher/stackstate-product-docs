@@ -1,7 +1,7 @@
 = AI Assistant & MCP Server
 :description: Enable or configure the AI Assistant and MCP server so external tools and the in-product assistant can use AI capabilities
 :page-languages: [en, de, es, fr, ja, pt, zh]
-:revdate: 2026-07-22
+:revdate: 2026-12-07
 :page-revdate: {revdate}
 
 {stackstate-product-name} provides two related AI capabilities that you enable through Helm values. Both are disabled by default in self-hosted installations:
@@ -288,6 +288,55 @@ sts rbac describe-permissions --subject ai-users
 
 If you manage access through Rancher RBAC, the permission maps to resource `ai` with verb `execute` in the `instance.observability.cattle.io` API group.
 
+[#ai-assistant-permissions]
+== AI Assistant permissions and task tokens
+
+[NOTE]
+====
+This section applies to {stackstate-product-name} {next-release-version} or newer.
+====
+
+AI Assistant acts with the permissions of the user who starts the conversation, limited to what it needs: reading topology, metrics, traces, events, monitors and dashboards, and creating dashboards and silencing rules. It can never do more than this user can do.
+
+For each AI operation, {stackstate-product-name} creates a short-lived signed token, the task token. AI Assistant reads data from {stackstate-product-name} with this token. Users do not need a personal API token.
+
+A task token expires 2 minutes after the operation time limit and is not renewed. When an AI operation reaches the time limit, it stops. To continue, send a new message. This starts a new operation with a new token.
+
+{stackstate-product-name} records the roles of the user when the operation starts. Role changes apply to the next operation.
+
+[#ai-assistant-operation-timeout]
+=== Task token settings
+
+[cols="2,1,2",options="header"]
+|===
+| Setting | Default | When to change it
+
+| `ai.assistant.taskToken.operationTimeout`
+| `30m`, maximum `2h`
+| AI operations, including the handoffs between agents, need more time. Units: `h`, `m` and `s`, for example `1h30m`.
+
+| [[ai-assistant-token-size]]`ai.assistant.taskToken.maxTokenBytes`
+| `8000`, range `1024` to `32768`
+| Users have very many roles and AI Assistant cannot start operations for them. The default is enough for about 100 roles with names of 50 characters.
+|===
+
+[,yaml]
+----
+ai:
+  assistant:
+    enabled: true
+    taskToken:
+      operationTimeout: 45m
+      maxTokenBytes: 16384
+----
+
+If a service mesh or proxy sits between {stackstate-product-name}, AI Assistant and the MCP server, its request header limit must allow tokens of this size.
+
+[#ai-assistant-signing-keys]
+=== Signing keys for task tokens
+
+The Helm chart creates the signing keys automatically. To use your own keys, see xref:/setup/security/external-secrets.adoc#ai-assistant-own-keys[Getting the AI Assistant signing keys from an external secret]. To replace or revoke the keys, see xref:/advanced/ai-assistant-signing-keys.adoc[AI Assistant signing keys].
+
 == Configure MCP and AI Assistant
 
 Most AI Assistant settings should stay at their chart defaults. In particular, it is recommended not to change internal connectivity settings, such as listen addresses, service ports, or the built-in environment variables unless you have explicit guidance for your deployment.
@@ -301,6 +350,8 @@ In practice, the most important settings are:
 * `stackstate.components.mcp.resources` to size the MCP server
 * `stackstate.components.aiAssistant.resources` to size the AI Assistant backend
 * `stackstate.components.aiAssistant.serviceAccount.annotations` to attach an AWS IAM role for Bedrock access
+* `ai.assistant.taskToken.operationTimeout` to set the time limit of one AI operation. See <<ai-assistant-operation-timeout,Task token settings>>.
+* `ai.assistant.taskToken.fromExternalSecret.name` to use your own task token signing keys. See xref:/setup/security/external-secrets.adoc#ai-assistant-own-keys[Getting the AI Assistant signing keys from an external secret].
 
 === MCP configuration
 
