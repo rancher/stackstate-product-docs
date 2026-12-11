@@ -15,14 +15,30 @@ A service token must be used instead of API key as they are synonymous.
 
 == SUSE Observability Receiver API
 
-The SUSE Observability Receiver API accepts topology, metrics, events and health data in a common JSON object. The default location for the receiver API is the `<STACKSTATE_RECEIVER_API_ADDRESS>`, constructed using the `<STACKSTATE_BASE_URL>` and <``STACKSTATE_RECEIVER_API_KEY>``.
+The SUSE Observability Receiver API accepts topology, metrics, events and health data in a common JSON object. The default location for the receiver API is the `<STACKSTATE_RECEIVER_API_ADDRESS>`, constructed using the `<STACKSTATE_BASE_URL>`.
 
 The `<STACKSTATE_RECEIVER_API_ADDRESS>` for SUSE Observability deployed on Kubernetes or OpenShift is:
 
 [,text]
 ----
-https://<STACKSTATE_BASE_URL>/receiver/stsAgent/intake?api_key=<STACKSTATE_SERVICE_TOKEN>
+https://<STACKSTATE_BASE_URL>/receiver/stsAgent/intake
 ----
+
+Authenticate each request by passing the service token in the `sts-api-key` HTTP header:
+
+[,bash]
+----
+curl -X POST \
+  -H "sts-api-key: <STACKSTATE_SERVICE_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d @payload.json \
+  https://<STACKSTATE_BASE_URL>/receiver/stsAgent/intake
+----
+
+[NOTE]
+====
+The receiver also accepts the token as an `api_key` query parameter. Avoid this: URLs are often written to proxy and ingress access logs.
+====
 
 The `<STACKSTATE_BASE_URL>` and `<STACKSTATE_RECEIVER_API_KEY>` are set during SUSE Observability installation, for details see xref:/setup/install-stackstate/kubernetes_openshift/kubernetes_install.adoc#_generate_values_yaml[Kubernetes install - configuration parameters].
 
