@@ -55,24 +55,44 @@ output:
     version: <cel-string>           # Optional
     additionalIdentifiers:          # Optional
       - <cel-string>
-    tags:                           # Optional
-      - source: <cel-string>
+    tags:                           # Optional, same forms as properties
+      - kind: value
+        source: <cel-string>
         target: string
-      - source: <cel-string>
-        pattern: regex
+      - kind: entries
+        source: <cel-map>
+        keyPattern: regex           # Optional
+        targetTemplate: string      # Optional
+    properties:                     # Optional
+      - kind: value
+        source: <cel-string>
         target: string
+      - kind: entries
+        source: <cel-map>
+        keyPattern: regex           # Optional
+        targetTemplate: string      # Optional
     configuration: <cel-expression> # Optional
     status:        <cel-expression> # Optional
   optional:                         # Optional (besides being optional on the schema, optional means that if any expression under `optional` fails, the mapping will continue, but without the failed expression/field)
     version: <cel-string>           # Optional
     additionalIdentifiers:          # Optional
       - <cel-string>
-    tags:                           # Optional
-      - source: <cel-string>
+    tags:                           # Optional, same forms as properties
+      - kind: value
+        source: <cel-string>
         target: string
-      - source: <cel-map>
-        pattern: regex
+      - kind: entries
+        source: <cel-map>
+        keyPattern: regex           # Optional
+        targetTemplate: string      # Optional
+    properties:                     # Optional
+      - kind: value
+        source: <cel-string>
         target: string
+      - kind: entries
+        source: <cel-map>
+        keyPattern: regex           # Optional
+        targetTemplate: string      # Optional
     configuration: <cel-expression> # Optional
     status:        <cel-expression> # Optional
 expireAfter: duration-ms
@@ -429,61 +449,140 @@ If any expression under optional fails, the mapping continues but without the fa
 
 ==== Tag mappings
 
-Component mappings may define tag mappings to enrich components with metadata.
+Component mappings may define tag mappings to enrich components with metadata. Each tag mapping has a `kind`, which is either `value` or `entries`. <<Property mappings>> use the same two kinds.
 
-Two forms are supported:
+**`kind: value`**
 
-**Direct mapping**
+Maps the result of `source` to a single key, `target`.
 
 [,yaml]
 ----
-- source: "'value'"
+- kind: value
+  source: "'value'"
   target: "key"
 ----
 Result: `key:value`
 
 [,yaml]
 ----
-- source: "resource.attributes['service.name']"
+- kind: value
+  source: "resource.attributes['service.name']"
   target: "service.name"
 ----
 Given: `resource.attributes { 'service.name': 'cart-svc' }`
 
 Result: `service.name:cart-svc`
 
-The source for a direct mapping needs to be a:
+The source for a `value` mapping needs to be a:
 
 * string literal
 * string expression
 
-**Regex-based extraction**
+**`kind: entries`**
+
+Maps every entry of the map returned by `source` to its own key. The source for an `entries` mapping needs to be a map expression.
 
 [,yaml]
 ----
-- source: "resource.attributes"
-  pattern: "telemetry.sdk\.(.*)"
-  target: "telemetry.sdk.${1}"
+- kind: entries
+  source: "resource.attributes"
 ----
-Given: `resource.attributes: { 'telemetry.sdk.language': 'go', 'telemetry.sdk.version': '1.23.1' }`
+Given: `resource.attributes: { 'os.type': 'linux', 'host.name': 'node-1' }`
+
+Result: `os.type:linux;host.name:node-1`
+
+Two optional fields select and rename the entries:
+
+* `keyPattern`: a regular expression matched against each key. Entries whose key does not match are skipped.
+* `targetTemplate`: the key to write. `+${1}+`, `+${2}+`, ... refer to the capturing groups of `keyPattern` and `+${0}+` to the whole match, which is the whole key when there is no `keyPattern`. Without a `targetTemplate`, the source key is used as is. A `targetTemplate` must contain at least one `+${n}+` reference.
+
+[,yaml]
+----
+- kind: entries
+  source: "resource.attributes"
+  keyPattern: "telemetry.sdk\.(.*)"
+  targetTemplate: "telemetry.sdk.${1}"
+----
+Given: `resource.attributes: { 'telemetry.sdk.language': 'go', 'telemetry.sdk.version': '1.23.1', 'os.type': 'linux' }`
 
 Result: `telemetry.sdk.language:go;telemetry.sdk.version:1.23.1`
-
-Regex-based mappings support multiple capture groups, which can be referenced positionally in the target expression.
-
-The source for a regex-based mapping needs to be:
-
-* map expression
 
 Example with multiple capture groups:
 
 [,yaml]
 ----
-- source: "resource.attributes"
-  pattern: "^(os|host|cloud|azure|gcp)\.(.*)"
-  target: "${1}.${2}"
+- kind: entries
+  source: "resource.attributes"
+  keyPattern: "^(os|host|cloud|azure|gcp)\.(.*)"
+  targetTemplate: "${1}.${2}"
 ----
 
-In regex-based mappings, capture groups are substituted into the target.
+An `entries` mapping never overwrites a key that is already set. When several entries map to the same key, the entry with the lowest source key is used.
+
+Tag values are stored as strings. Both kinds convert values the same way: numbers and booleans become their text form, lists are joined with spaces and maps are encoded as JSON.
+
+[IMPORTANT]
+.Compatibility form for tag mappings
+====
+Tag mappings without `kind` are still accepted, so existing mappings keep working. Write new tag mappings with `kind`; property mappings require it.
+
+In the compatibility form, a mapping with only `source` and `target` is a `value` mapping. A mapping with a `pattern` is an `entries` mapping with `keyPattern` set to the pattern and `targetTemplate` set to the target:
+
+[,yaml]
+----
+# Compatibility form
+- source: "resource.attributes"
+  pattern: "telemetry.sdk\.(.*)"
+  target: "telemetry.sdk.${1}"
+# Equivalent mapping with kind
+- kind: entries
+  source: "resource.attributes"
+  keyPattern: "telemetry.sdk\.(.*)"
+  targetTemplate: "telemetry.sdk.${1}"
+----
+
+`keyPattern` and `targetTemplate` cannot be used without `kind`, and `pattern` cannot be used with `kind`.
+====
+
+==== Property mappings
+
+NOTE: Property mappings require SUSE Observability {next-release-version} or later.
+
+Component mappings may define property mappings to store derived values as component properties. Property mappings have the same `kind: value` and `kind: entries` forms as <<Tag mappings,tag mappings>>, with the same fields and the same rules for the type of `source`. `kind` is required; the compatibility form of tag mappings is not accepted for properties. Property values are stored as strings and converted in the same way as tag values.
+
+Use properties instead of tags for values that are not useful to search for:
+
+* Tags are indexed and can be used to find components, for example with STQL. Properties are not indexed.
+* Properties are available to component presentations and monitors as `properties['<key>']`, so they can show or use values from the configuration or status of a component without loading its full source data.
+* Metric-like values, such as a number of restarts or ready containers, belong in properties rather than tags.
+
+**`kind: value`**
+
+[,yaml]
+----
+properties:
+  - kind: value
+    source: "log.body['status']['readyReplicas']"
+    target: "readyReplicas"
+----
+Given: `log.body: { 'status': { 'readyReplicas': 3 } }`
+
+Result: the component has the property `readyReplicas` with value `3`.
+
+**`kind: entries`**
+
+[,yaml]
+----
+properties:
+  - kind: entries
+    source: "log.body['spec']['selector']"
+    targetTemplate: "selector_${0}"
+----
+Given: `log.body: { 'spec': { 'selector': { 'app': 'cart', 'tier': 'web' } } }`
+
+Result: the component has the properties `selector_app` with value `cart` and `selector_tier` with value `web`.
+
+When the same property key is produced under both `required` and `optional`, the value from `required` is used.
 
 == CEL expression (`<cel-*>`) explanation:
 
