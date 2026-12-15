@@ -626,6 +626,29 @@ output:
 
 This pattern separates component configuration (spec) from operational state (status).
 
+==== Two-variable comprehensions
+
+The two-variable comprehension macros of https://github.com/google/cel-go/blob/master/ext/README.md#twovarcomprehensions[cel-go] are available: `transformMapEntry`, `transformMap`, `transformList`, and the two-variable forms of `all`, `exists` and `existsOne`.
+
+**`<map>.transformMapEntry(key, value, {<new key>: <new value>})`**
+
+Returns a new map with one entry per entry of the input map. Use it to rename the keys of a map, for example to turn Kubernetes label keys into Prometheus-compatible label names:
+
+[,yaml]
+----
+- source: "vars.selector.transformMapEntry(k, v, {k.replace('.', '_').replace('/', '_').replace('-', '_'): v})"
+  pattern: "(.*)"
+  target: "selector_${1}"
+----
+
+Given: `vars.selector: { 'app.kubernetes.io/name': 'cart' }`
+
+Result: `selector_app_kubernetes_io_name:cart`
+
+If two entries produce the same key, the expression fails. In the `required` section that drops the component, so put mappings whose keys can collide in the `optional` section.
+
+`<map>.transformMap(key, value, <new value>)` keeps the keys and replaces the values. Both macros accept a filter before the transform, for example `transformMapEntry(k, v, k.startsWith('app.'), {k.substring(4): v})`.
+
 [#multi-value-tag-access-in-cel]
 === Multi-value tag access in CEL
 
