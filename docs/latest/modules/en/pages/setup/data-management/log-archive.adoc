@@ -1,0 +1,126 @@
+= Archive OpenTelemetry logs
+:description: Configure self-hosted SUSE Observability to archive incoming OpenTelemetry logs in Amazon S3 or an S3-compatible object store.
+:page-languages: [en]
+:revdate: 2026-12-16
+:page-revdate: {revdate}
+
+The {stackstate-product-name} platform OpenTelemetry Collector can write a copy of incoming logs to object storage as Parquet files. You can retain these files beyond the xref:/setup/data-management/data_retention.adoc[retention period] of the live log store.
+
+The log archive is experimental and intended for preproduction use.
+
+NOTE: Archive delivery is best effort. The Collector queues writes in memory and can drop archive copies when an upload fails, the queue fills, or the Collector restarts. Successful log intake alone does not confirm that an object reached storage.
+
+== Prepare object storage
+
+Choose a bucket and a dedicated prefix for this installation, such as `production/logs`. Create the bucket before enabling the archive. Set a lifecycle rule on the prefix if you want archived logs to expire.
+
+* For *Amazon S3*, use the bucket's AWS region. The Collector and ClickHouse need network access to the regional S3 endpoint.
+* For *other object storage*, provide a service that exposes the S3 API. For example, on premises you can run a https://docs.ceph.com/en/latest/radosgw/s3/[Ceph Object Gateway] in front of a Ceph cluster. The gateway must support multipart uploads, object listing and reads. Use its S3 API endpoint and signing region. Both the Collector and ClickHouse must be able to resolve the endpoint and trust its TLS certificate.
+
+Create separate storage identities for writing and querying the archive.
+
+[cols="1,2"]
+|===
+|Identity |Permissions
+
+|Collector writer
+|`s3:PutObject` on objects under the archive prefix. Grant `s3:AbortMultipartUpload` on the same prefix so the Collector can clean up uploaded parts if a multipart upload fails.
+
+|ClickHouse reader
+|`s3:ListBucket` on the bucket, scoped to the archive prefix, and `s3:GetObject` on objects under that prefix.
+|===
+
+== Configure the server Helm release
+
+Save the following as `log-archive-values.yaml`. Set `bucket`, `prefix`, and `region` to the values you prepared.
+
+[source,yaml]
+----
+global:
+  features:
+    experimentalOtelLogs: true
+    experimentalOtelLogArchive: true
+
+opentelemetry-collector:
+  logArchive:
+    enabled: true
+    bucket: example-log-archive
+    prefix: production/logs
+    region: eu-central-1
+----
+
+For an S3-compatible service such as Ceph Object Gateway, add the following settings under `opentelemetry-collector.logArchive` in the same file. Use the root URL of the S3 API. The chart adds the bucket and prefix to the path.
+
+[source,yaml]
+----
+    endpoint: https://objects.example.com
+    forcePathStyle: true
+----
+
+== Configure archive access
+
+Choose one of the three methods below and save its values as `log-archive-access.yaml`. If you only need archive writes, omit the `clickhouse` block.
+
+=== Access keys in Kubernetes Secrets
+
+Use this method with Amazon S3 or an S3-compatible service. In the release namespace, create a Secret for each storage identity. Each Secret must contain `access_key_id` and `secret_access_key`.
+
+[source,yaml]
+----
+opentelemetry-collector:
+  logArchive:
+    fromExternalSecret: log-archive-writer
+
+clickhouse:
+  logArchiveReader:
+    fromExternalSecret: log-archive-reader
+----
+
+After rotating keys, restart the Collector for the writer Secret or ClickHouse for the reader Secret.
+
+=== Amazon EKS with Helm-managed service accounts
+
+Set up IAM roles for service accounts (IRSA) so the Collector service account can assume the writer role and the ClickHouse service account can assume the reader role. Replace the example ARNs with your own. Helm adds these annotations to the service accounts it creates.
+
+[source,yaml]
+----
+opentelemetry-collector:
+  serviceAccount:
+    create: true
+    annotations:
+      eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/log-archive-writer
+
+clickhouse:
+  serviceAccount:
+    create: true
+    annotations:
+      eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/log-archive-reader
+----
+
+=== Amazon EKS with existing service accounts
+
+Use this method if you manage the service accounts outside Helm. In the release namespace, configure your existing accounts with the writer and reader IAM roles respectively, then supply their Kubernetes names.
+
+[source,yaml]
+----
+opentelemetry-collector:
+  serviceAccount:
+    create: false
+    name: log-archive-writer
+
+clickhouse:
+  serviceAccount:
+    create: false
+    name: log-archive-reader
+----
+
+== Verify the archive
+
+Send a new log through the platform Collector. After the batch flushes, use an identity with list access to look under `<prefix>/YYYY-MM-DD_HH/` in the object store's console or with the AWS CLI. The directory uses the UTC hour of upload.
+
+[source,shell]
+----
+aws s3 ls s3://example-log-archive/production/logs/ --recursive
+----
+
+For Ceph or another S3-compatible endpoint, add `--endpoint-url https://objects.example.com` to the command. Look for a new `data-*.parquet` object. If none appears, check the platform Collector logs for upload errors and verify the writer's bucket, endpoint and permissions.
