@@ -43,6 +43,71 @@ A descendant span has been highlighted and its details are shown, including link
 Similarly brushing a trace will zoom in on a particular time section of the trace.
 The selection can be reset by clicking later.
 
+[#_viewing_exception_information_in_a_trace]
+== Viewing exception information in a trace
+
+When exception information is recorded in trace data, you can inspect it from the trace perspective.
+
+[#_find_and_inspect_an_exception]
+=== Find and inspect an exception
+
+. In the {stackstate-product-name} dashboard, click the menu icon in the top-left corner and navigate to the resource category and choose the workload to be inspected, such as Services, Pods, Deployments, or other relevant workload types.
+. Switch to the *Traces* tab and click the specific service to locate the exception.
++
+image::k8s/k8s-traces-exception.png[Exception in the trace]
+
+. Click the exception to view its details in the top-right of the screen.
+. To view all the exception properties, select *Show all properties* from the more actions menu.
++
+image::k8s/k8s-traces-properties.png[Exception properties]
+
+. You can inspect the event details in YAML format as well.
++
+image::k8s/k8s-traces-yaml.png[Exception YAML details]
+
+=== Understanding exception details
+
+.Example of an exception entry in YAML format:
+[source,yaml]
+----
+attributes:
+  exception.message: "14 UNAVAILABLE: "
+  exception.stacktrace: |-
+    Error: 14 UNAVAILABLE: 
+        at callErrorFromStatus (/app/node_modules/@grpc/grpc-js/build/src/call.js:32:19)
+        at Object.onReceiveStatus (/app/node_modules/@grpc/grpc-js/build/src/client.js:193:76)
+        at Object.onReceiveStatus (/app/node_modules/@grpc/grpc-js/build/src/client-interceptors.js:367:141)
+        at Object.onReceiveStatus (/app/node_modules/@grpc/grpc-js/build/src/client-interceptors.js:327:181)
+        at /app/node_modules/@grpc/grpc-js/build/src/resolving-call.js:135:78
+        at process.processTicksAndRejections (node:internal/process/task_queues:85:11)
+    for call at
+        at ServiceClientImpl.makeUnaryRequest (/app/node_modules/@grpc/grpc-js/build/src/client.js:161:32)
+        at ServiceClientImpl.<anonymous> (/app/node_modules/@grpc/grpc-js/build/src/make-client.js:105:19)
+        at /app/node_modules/@opentelemetry/instrumentation-grpc/build/src/clientUtils.js:119:31
+        at /app/node_modules/@opentelemetry/instrumentation-grpc/build/src/instrumentation.js:204:209
+        at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:63:14)
+        at AsyncLocalStorageContextManager.with (/app/node_modules/@opentelemetry/context-async-hooks/build/src/AsyncLocalStorageContextManager.js:22:40)
+        at ContextAPI.with (/app/node_modules/@opentelemetry/api/build/src/api/context.js:51:46)
+        at ServiceClientImpl.clientMethodTrace [as getAds] (/app/node_modules/@opentelemetry/instrumentation-grpc/build/src/instrumentation.js:204:42)
+        at /app/.next/server/chunks/[root-of-the-server]__0iy_ibq._.js:1:531
+        at new Promise (<anonymous>)
+  exception.type: "14"
+name: exception
+timestamp:
+  offsetNanos: 179302
+  timestamp: 1797391591591
+----
+
+An exception entry can include the following details:
+
+* `exception.message`: The exception message. In this example, it is `14 UNAVAILABLE:`.
+* `exception.stacktrace`: The recorded stack trace, including function names and source locations. In this example, it includes calls from the gRPC client and OpenTelemetry instrumentation.
+* `exception.type`: The recorded exception type. In this example, it is `14`.
+* `name`: The entry name, `exception` in this example.
+* `timestamp`: The recorded timestamp information, including `timestamp` and `offsetNanos` values.
+
+Use the message and stack trace together to investigate the exception and the calls associated with it.
+
 == Time Travel
 
 When using the Traces Perspective, just like in other perspectives, you can either be in live mode or xref:/use/stackstate-ui/k8sTs-timeline-time-travel.adoc#_time_travel[time travel to the past].
