@@ -57,7 +57,43 @@ If agents in another namespace send traffic directly to the router Service, conf
 [#allow-collector-ingress]
 == Allow traffic to a directly exposed OpenTelemetry Collector
 
-If you configure a dedicated Ingress or Gateway route for OTLP, create a separate NetworkPolicy based on the router example with a distinct name. Copy `spec.selector` from the collector Service used by your route into `spec.podSelector.matchLabels`. This selects the collector pods in your deployment. Set the source selectors to match the pods that forward OTLP traffic, and allow the collector's TCP target ports for the protocols the route exposes. The chart defaults are `4317` for OTLP over gRPC and `4318` for OTLP over HTTP.
+If a proxy in another namespace forwards OTLP traffic directly to the OpenTelemetry Collector, apply a separate policy to allow that traffic. Save this example as `allow-otlp-ingress.yaml`.
+
+[,yaml]
+----
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-otlp-ingress
+  namespace: suse-observability
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: opentelemetry-collector
+      app.kubernetes.io/instance: suse-observability
+      component: statefulset-collector
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-proxy
+      ports:
+        - protocol: TCP
+          port: 4317
+        - protocol: TCP
+          port: 4318
+----
+
+Use your installation namespace and update the source selectors to match the namespace and labels of the proxy pods that forward OTLP traffic. The example uses the `suse-observability` Helm release and a StatefulSet collector. If your installation uses different labels, copy `spec.selector` from the collector Service used by your route into `spec.podSelector.matchLabels`.
+
+Keep the TCP target ports for the protocols your route exposes. The chart defaults are `4317` for OTLP over gRPC and `4318` for OTLP over HTTP.
+
+Apply the policy with `kubectl apply -f allow-otlp-ingress.yaml`.
 
 == Verify access
 
