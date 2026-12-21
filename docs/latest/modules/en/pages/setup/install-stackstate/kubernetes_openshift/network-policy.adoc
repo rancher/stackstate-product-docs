@@ -52,6 +52,13 @@ spec:
 
 Apply the policy with `kubectl apply -f allow-router-ingress.yaml`.
 
-If agents in another namespace send traffic directly to the router Service, configure them to use the Ingress or Gateway URL or add a policy for that direct path. A directly exposed OpenTelemetry Collector requires its own allowance for the traffic it receives.
+If agents in another namespace send traffic directly to the router Service, configure them to use the Ingress or Gateway URL or add a policy for that direct path. If a metrics scraper in another namespace connects directly to platform pods, add an allowance scoped to the scraper, the pods it scrapes and their metrics ports.
 
-After applying both policies, verify that the configured Ingress or Gateway URL still serves the UI and receives agent data. From a pod in another namespace that does not match an allowed source, verify that direct access to the router Service is blocked.
+[#allow-collector-ingress]
+== Allow traffic to a directly exposed OpenTelemetry Collector
+
+If you configure a dedicated Ingress or Gateway route for OTLP, create a separate NetworkPolicy based on the router example with a distinct name. Copy `spec.selector` from the collector Service used by your route into `spec.podSelector.matchLabels`. This selects the collector pods in your deployment. Set the source selectors to match the pods that forward OTLP traffic, and allow the TCP ports used by your route. The chart defaults are `4317` for OTLP over gRPC and `4318` for OTLP over HTTP.
+
+== Verify access
+
+Verify that the configured Ingress or Gateway URL still serves the UI and receives agent data. If you expose the collector directly, send a test signal through each configured OTLP route and verify that it arrives. From a pod in another namespace that does not match an allowed source, verify that direct access to the router Service is blocked.
