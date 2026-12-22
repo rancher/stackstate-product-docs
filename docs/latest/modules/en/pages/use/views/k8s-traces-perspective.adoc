@@ -1,7 +1,7 @@
 = Traces perspective
 :description: Use the Traces Perspective to view and analyze spans and their related metrics for a selected component in SUSE Observability
 :page-languages: [en, de, es, fr, ja, pt, zh]
-:revdate: 2025-07-10
+:revdate: 2026-12-17
 :page-revdate: {revdate}
 
 The Traces Perspective shows spans for a component and their related metrics.
@@ -15,6 +15,7 @@ When inspecting a trace and seeing the list of its spans, you can click on any s
 
 image::k8s/k8s-traces-perspective.png[Traces perspective]
 
+[#_filter_traces]
 == Filter traces
 
 The trace filters allow you to refine the traces displayed based on span status (Error, Ok or Unset), span attributes, and duration.
@@ -22,11 +23,13 @@ The trace filters allow you to refine the traces displayed based on span status 
 In addition to these filters, the traces match the *Time Window* selected in the timeline control at the bottom of the SUSE Observability UI.
 Adjust the time window to show only traces from that time.
 
+[#_filtering_the_duration]
 === Filtering the duration
 
 As shown in the second screenshot, it is possible to select a duration interval for the span Duration by brushing the histogram.
 Zooming out can be achieved by clearing all filters, or by brushing the entire range.
 
+[#_span_details]
 == Span details
 
 In SUSE Observability, a xref:/use/views/k8s-view-structure.adoc[view] shows you a sub-selection of your IT infrastructure for a particular Kubernetes resource.
@@ -43,6 +46,63 @@ A descendant span has been highlighted and its details are shown, including link
 Similarly brushing a trace will zoom in on a particular time section of the trace.
 The selection can be reset by clicking later.
 
+[#_viewing_exception_information_in_a_trace]
+== Viewing exception information in a trace
+
+When exception information is recorded in trace data, you can inspect it from the trace perspective.
+
+[IMPORTANT]
+====
+Exceptions appear as span events in a trace. Turn on Include events to see them.
+====
+
+[#_find_and_inspect_an_exception]
+=== Find and inspect an exception
+
+. Open a component that has traces, such as an OpenTelemetry service or a workload.
+. Switch to the *Traces* tab and filter by `Status: Errors` to list the traces. 
+. Click a trace in the list to expand its spans and locate the errored span and its exception event.
++
+image::k8s/k8s-traces-exception.png[Exception in the trace]
+
+. Click the exception to bring up the span event details in a side panel on the right side of the screen.
+. In the side panel, click the 'More Actions' (`...`) menu and select *Show all properties* to open the 'All event properties'
++
+image::k8s/k8s-traces-properties.png[Exception properties]
+
+. Click the YAML tab to view the trace exception details in YAML format.
++
+image::k8s/k8s-traces-yaml.png[Exception YAML details]
+
+[#_understanding_exception_details]
+=== Understanding exception details
+
+.Example of an exception entry in YAML format:
+[source,yaml]
+----
+attributes:
+  exception.message: "14 UNAVAILABLE: "
+  exception.stacktrace: |-
+    Error: 14 UNAVAILABLE:
+        at callErrorFromStatus (/app/node_modules/@grpc/grpc-js/build/src/call.js:32:19)
+        at Object.onReceiveStatus (/app/node_modules/@grpc/grpc-js/build/src/client.js:193:76)
+        ...
+        at ServiceClientImpl.clientMethodTrace [as getAds] (/app/node_modules/@opentelemetry/instrumentation-grpc/build/src/instrumentation.js:204:42)
+  exception.type: "14"
+name: exception
+timestamp:
+  offsetNanos: 179302
+  timestamp: 1797391591591
+----
+
+For definitions of exception event attributes, such as `exception.message`, `exception.stacktrace`, and `exception.type`, see the link:https://opentelemetry.io/docs/specs/semconv/exceptions/exceptions-spans/[Semantic conventions for exceptions on spans].
+
+[NOTE]
+====
+A span with an Error status does not necessarily contain an exception event. Span status and exception events are separate pieces of trace data.
+====
+
+[#_time_travel]
 == Time Travel
 
 When using the Traces Perspective, just like in other perspectives, you can either be in live mode or xref:/use/stackstate-ui/k8sTs-timeline-time-travel.adoc#_time_travel[time travel to the past].

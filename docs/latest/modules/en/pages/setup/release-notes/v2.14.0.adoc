@@ -1,0 +1,79 @@
+= v2.14.0 - 21/Dec/2026
+:page-languages: [en, de, es, fr, ja, pt, zh]
+:revdate: 2026-12-22
+:page-revdate: {revdate}
+:description: Find the changes in Helm chart version 2.14.0 including component versions and upgrade steps you must apply from your current version
+
+== Release Notes: {stackstate-product-name} Helm Chart v2.14.0
+
+[IMPORTANT]
+====
+Before you upgrade, review the xref:setup/upgrade-stackstate/version-specific-upgrade-instructions.adoc[version-specific upgrade instructions]. Apply all steps from your current version up to this version.
+====
+
+[WARNING]
+====
+All existing personal API tokens stop working after the upgrade. Generate a new token on the CLI page and update your CLI contexts. Service tokens are not affected. See the xref:setup/upgrade-stackstate/version-specific-upgrade-instructions.adoc#upgrade-to-2-14-0[upgrade instructions for v2.14.0].
+====
+
+ 
+== Component Versions
+
+[cols="1,2"]
+|===
+| Component | Version
+
+| *SUSE Observability* | `2.14.0`
+| *SUSE Observability Values* (`suse-observability-values`, xref:setup/upgrade-stackstate/migrate-to-global-mode.adoc[deprecated since 2.8.0]) | `2.0.0`
+| *SUSE Observability Agent* | `1.7.71`
+| *SUSE Observability CLI* | `3.10.0`
+|===
+
+== New Features & Enhancements
+
+* *Personal API Tokens:* You now generate a personal API token on request from the CLI page. The token is shown only once. Generating a new token immediately invalidates the old one.
+** *Upgrade:* *All existing personal API tokens stop working.* Generate a new token on the CLI page and update your CLI contexts. Service tokens are not affected.
+** *Rollback:* After a downgrade, personal API tokens do not work and you cannot generate new ones. To roll back, restore a backup taken before the upgrade.
+* *Sizing Profile Required:* *The `suse-observability-values` chart is no longer supported.* You must now set `global.suseObservability.sizing.profile`. See the xref:setup/upgrade-stackstate/version-specific-upgrade-instructions.adoc#upgrade-to-2-14-0[upgrade instructions for v2.14.0].
+* *Lower CPU Requests:* All default sizing profiles, except `4000-ha`, now request 20-37% less CPU. See the xref:setup/upgrade-stackstate/version-specific-upgrade-instructions.adoc#upgrade-to-2-14-0[upgrade instructions for v2.14.0].
+* *Heap Sizing for Elasticsearch and ZooKeeper:* The Elasticsearch and ZooKeeper heaps now scale with the memory set in `elasticsearch.resources` and `zookeeper.resources`:
+** Elasticsearch heap is 60% of the memory request.
+** ZooKeeper heap is 62.5% of the memory limit.
+** On `20-nonha`, the Elasticsearch heap changes from 1500m to 1800m.
+** On `50-nonha`, the Elasticsearch heap changes from 3072m to 2457m.
+** On `4000-ha`, ZooKeeper memory increases to 820Mi.
+* *Global Affinity and Tolerations:* All workloads now apply global affinity and the global tolerations (`global.suseObservability.tolerations`) in the same way. *Breaking change:* tolerations are no longer concatenated, and partial affinity overrides behave differently. See the xref:setup/upgrade-stackstate/version-specific-upgrade-instructions.adoc#upgrade-to-2-14-0[upgrade instructions for v2.14.0].
+* *Pie and Donut Charts:* Dashboards now support pie and donut charts. You can also use them in component presentations in custom StackPacks.
+* *More Series in Charts:* Time series charts and bar charts now show more lines and bars by default.
+* *Timeline Refresh:* The main timeline now has a refresh button with an optional auto-refresh interval. All signals in the UI refresh to the same point in time.
+* *Router Memory Handling:* The router now runs the Envoy overload manager. It handles memory pressure better instead of being OOMKilled.
+
+== Agent Changes
+
+* *Checks Agent Disabled by Default (Agent chart 1.9.0):* The checks agent is now disabled by default.
+** If you configure checks through `checksAgent.config.override`, set `checksAgent.enabled: true`. If checks are configured while the checks agent is disabled, the installation fails with an error message.
+** Cluster checks are no longer supported. These are removed: Service and Endpoints annotation checks, `clusterAgent.collection.kubeStateMetrics.clusterCheck`, and `cluster_check: true` entries in `clusterAgent.config.override`. Move these checks to `checksAgent.config.override`.
+* *Remote Kube Cache Removed:* The SUSE Observability Agent chart no longer includes the optional remote kube cache.
+* *Faster Protocol Detection:* The process agent now stops protocol detection sooner for unsupported application protocols. This reduces overhead.
+
+== Bug Fixes
+
+* *Pod Label Case:* Pod label metric labels (`local_pod_label_*`) on the `pod_\*` and `podparty_*` network, HTTP, Postgres, Mongo and AMQP metrics now keep the original case of the Kubernetes label key. Update any custom query or monitor that uses the lowercase name. It no longer receives new data.
+* *Settings Backup Timeout:* Fixed settings backups that failed with `Creating the settings backup timed out after 1 minute.` on installations with many settings.
+* *Topology Sync Crash:* Fixed an issue where the topology sync pod went into CrashLoopBackOff with the error `trying to remove a component which still has relations attached`.
+* *Extension Authorization:* Fixed an issue where the extension lost its authorization during an upgrade.
+* *OpenShift ClickHouse Backup:* Fixed OpenShift installations with backup enabled. The ClickHouse pod failed to start when the documented `clickhouse.sidecars` override was used. You no longer need this override, and the chart now rejects `clickhouse.sidecars`. Remove it from your values.
+
+== Agent Bug Fixes
+
+* *API Key Handling:* No agent passes the `api_key` as a GET parameter anymore.
+
+== CLI Security Fixes
+
+* Fixed a security vulnerability in the SUSE Observability (StackState) CLI where
+API tokens and service tokens stored in the CLI configuration file could be read
+by other local accounts on the same host, and were also shown in the JSON and
+verbose output of the CLI. The CLI now restricts the configuration file and
+directory to the owning user, repairs permissions on existing files, and redacts
+tokens in command output. Tokens that may have been exposed must be replaced; see
+the advisory. For more information, refer to https://github.com/StackVista/stackstate-cli/security/advisories/GHSA-67p2-g5w7-m7p8[`CVE-2026-144847`].
