@@ -1,0 +1,100 @@
+= Restrict network access with Kubernetes NetworkPolicy
+:description: Restrict ingress to the SUSE Observability namespace and allow the Ingress controller or Gateway proxy to reach the router
+:page-languages: [en]
+:revdate: 2026-12-21
+:page-revdate: {revdate}
+
+Use a Kubernetes NetworkPolicy to restrict ingress to your {stackstate-product-name} installation. Your cluster's network plugin (CNI) must enforce NetworkPolicy for these rules to take effect.
+
+== Enable same-namespace ingress
+
+Add the following to your xref:/setup/install-stackstate/kubernetes_openshift/customize_config.adoc[Helm values] and apply the values to your {stackstate-product-name} release:
+
+[,yaml]
+----
+networkPolicy:
+  enabled: true
+----
+
+The Helm chart disables this policy by default. When enabled, it selects every pod in the installation namespace and allows ingress from pods in that namespace. This policy controls ingress only. Kubernetes NetworkPolicies are additive, so review any existing policies that allow ingress to the same pods.
+
+== Allow the Ingress controller or Gateway proxy to reach the router
+
+If you xref:/setup/install-stackstate/kubernetes_openshift/ingress.adoc[expose {stackstate-product-name} using Ingress or Gateway API] and the proxy pods run in another namespace, apply a separate policy to allow them to reach the router on TCP `8080`.
+
+Save the example as `allow-router-ingress.yaml`. Replace `suse-observability` with the installation namespace, `ingress-system` with the proxy pods' namespace, and the source `podSelector` with labels matching the pods that forward traffic to the router. With Gateway API, these are the data-plane proxy pods. The example assumes the proxy uses pod networking. For proxies using `hostNetwork`, check how your CNI handles that traffic.
+
+[,yaml]
+----
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-router-ingress
+  namespace: suse-observability
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: router
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-proxy
+      ports:
+        - protocol: TCP
+          port: 8080
+----
+
+Apply the policy with `kubectl apply -f allow-router-ingress.yaml`.
+
+If agents in another namespace send traffic directly to the router Service, configure them to use the Ingress or Gateway URL or add a policy for that direct path. If a metrics scraper in another namespace connects directly to platform pods, add an allowance scoped to the scraper, the pods it scrapes and their metrics ports.
+
+[#allow-collector-ingress]
+== Allow traffic to a directly exposed OpenTelemetry Collector
+
+If a proxy in another namespace forwards OTLP traffic directly to the OpenTelemetry Collector, apply a separate policy to allow that traffic. Save this example as `allow-otlp-ingress.yaml`.
+
+[,yaml]
+----
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-otlp-ingress
+  namespace: suse-observability
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: opentelemetry-collector
+      app.kubernetes.io/instance: suse-observability
+      component: statefulset-collector
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-proxy
+      ports:
+        - protocol: TCP
+          port: 4317
+        - protocol: TCP
+          port: 4318
+----
+
+Use your installation namespace and update the source selectors to match the namespace and labels of the proxy pods that forward OTLP traffic. The example uses the `suse-observability` Helm release and a StatefulSet collector. If your installation uses different labels, copy `spec.selector` from the collector Service used by your route into `spec.podSelector.matchLabels`.
+
+Keep the TCP target ports for the protocols your route exposes. The chart defaults are `4317` for OTLP over gRPC and `4318` for OTLP over HTTP.
+
+Apply the policy with `kubectl apply -f allow-otlp-ingress.yaml`.
+
+== Verify access
+
+Verify that the configured Ingress or Gateway URL still serves the UI and receives agent data. If you expose the collector directly, send a test signal through each configured OTLP route and verify that it arrives. From a pod in another namespace that does not match an allowed source, verify that direct access to the router Service is blocked.
