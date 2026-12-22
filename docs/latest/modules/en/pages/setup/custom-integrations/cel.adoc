@@ -72,9 +72,16 @@ CEL does not convert types implicitly. Concatenating a string with a number fail
 resource.attributes['service.name'] + '/' + string(resource.attributes['process.pid'])
 ----
 
-To combine several values, `format` is often easier to read, see <<strings-extension>>.
+`string()` writes a timestamp in RFC 3339 in UTC, and a duration in seconds:
 
-`string()` and `format` do not accept durations and timestamps. Convert them to a number, such as `int(timestamp)` for the Unix time in seconds or `duration.getSeconds()`, or take a part with functions such as `getHours()`.
+[source]
+----
+string(timestamp('2024-01-02T03:04:05.500+02:00'))  // '2024-01-02T01:04:05.5Z'
+string(duration('1m30s'))                           // '90s'
+string(duration('1.5s'))                            // '1.5s'
+----
+
+For another notation, convert to a number, such as `int(timestamp)` for the Unix time in seconds or `duration.getSeconds()`, or take a part with functions such as `getHours()`.
 
 === Missing values
 
@@ -99,31 +106,15 @@ Two extensions are enabled in every context.
 [#strings-extension]
 === Strings extension
 
-The https://github.com/google/cel-go/blob/master/ext/README.md#strings[strings extension] adds string functions such as `split`, `replace`, `substring`, `lowerAscii`, `join` and `format`:
+The https://github.com/google/cel-go/blob/master/ext/README.md#strings[strings extension] adds string functions such as `split`, `replace`, `substring`, `lowerAscii` and `join`:
 
 [source]
 ----
-'service.name'.split('.')        // ['service', 'name']
-'%s/%d'.format(['pod', 3])       // 'pod/3'
+'service.name'.split('.')             // ['service', 'name']
+['a', 'b'].join('/')                  // 'a/b'
 ----
 
-`format` takes a list with one value for each clause. It supports these clauses:
-
-[cols="1,3"]
-|===
-|Clause |Formats
-
-|`%s`  |Any value except durations and timestamps as text
-|`%d`  |An integer
-|`%f`, `%.<n>f` |A number with 6 or `n` decimals
-|`%e`  |A number in scientific notation
-|`%x`, `%X` |An integer or string in lowercase or uppercase hexadecimal
-|`%o`  |An integer in octal
-|`%b`  |An integer in binary
-|`%%`  |A literal `%`
-|===
-
-Widths, such as `%5d`, and other clauses, such as `%q`, are not supported. When the format string and the list are literals, an unsupported clause, a value of the wrong type or the wrong number of values rejects the expression when it is checked. Otherwise the evaluation fails.
+`format` is not supported. Build the string with `+` and `string()` instead.
 
 [#optional-values]
 === Optional values
@@ -233,7 +224,7 @@ Each field expects a kind of result. The field reference of each context names t
 
 |String
 |`string`, `int`, `uint`, `double`, `dyn`
-|Numbers are converted to text. Booleans, lists, maps, timestamps and durations fail; convert them explicitly, for example with `string()` or `format`, see <<strings>>.
+|Numbers are converted to text. Booleans, lists, maps, timestamps and durations fail; convert them explicitly, for example with `string()`, see <<strings>>.
 
 |Boolean
 |`bool`, `dyn`
@@ -265,8 +256,6 @@ Numbers convert to text, in a string field or with `string()`, in the shortest f
 |`0.00001`   |`1e-05`
 |`1234567.0` |`1.234567e+06`
 |===
-
-Use `format` for another notation, such as `'%.1f'.format([1.0])` for `1.0`.
 
 == Trying expressions
 
