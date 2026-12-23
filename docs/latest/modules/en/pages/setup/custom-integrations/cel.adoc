@@ -6,7 +6,7 @@
 
 {stackstate-product-name} uses the https://cel.dev/[Common Expression Language (CEL)] wherever a setting computes a value from data: OpenTelemetry mappings, component presentations and monitors. CEL is a small, safe expression language without side effects.
 
-Every context offers the same language, extensions and functions, described on this page, and checks and evaluates an expression the same way. Contexts differ only in the variables they provide and in how an expression is written into a field.
+Every context offers the same language, extensions and functions, described on this page. Contexts differ in the variables they provide, in how an expression is written into a field and in what happens when an evaluation fails.
 
 NOTE: This page describes {stackstate-product-name} {next-release-version} or later. In earlier versions the available extensions and functions differ per context.
 
@@ -31,9 +31,15 @@ NOTE: This page describes {stackstate-product-name} {next-release-version} or la
 |Monitor templates
 |`urnTemplate` and `titleTemplate` of monitors
 |xref:/setup/custom-integrations/monitors/schemas-ref.adoc#_template_expressions[Monitor schema: expressions in templates]
+
+|Source data monitors
+|`sourceSelector`, `items`, `vars` and the result fields `health`, `title`, `reason`, `data` and `key` of monitors that judge the data of a component's source
+|`source` is a candidate source in `sourceSelector`, `sourceData` the selected source in `items`, and `item` one of the items in `vars` and the result fields. `name` is the component name and `now` the evaluation time. A monitor that used `optional.ofNonZeroValue` needs a condition instead, see <<optional-values>>.
 |===
 
 Where possible, expressions are checked when a setting is uploaded, for example when a StackPack is installed. A syntax error, an unknown variable or function, or a result of the wrong type then rejects the setting. Other errors only show during evaluation, for example a missing map key or a `dyn` value of the wrong type. What happens then depends on the context.
+
+To find the component of a stored span, the component mappings are evaluated again on that span. Stored spans keep resource and span attributes as text, and do not keep scope attributes. A mapping that reads scope attributes is not used for this lookup, and one that relies on an attribute being a number or a boolean can give another result than during ingestion.
 
 == Writing expressions
 
@@ -81,7 +87,9 @@ string(duration('1m30s'))                           // '90s'
 string(duration('1.5s'))                            // '1.5s'
 ----
 
-For another notation, convert to a number, such as `int(timestamp)` for the Unix time in seconds or `duration.getSeconds()`, or take a part with functions such as `getHours()`.
+`string()` does not convert a list or a map. Convert the elements instead, for example `values.map(v, string(v)).join(', ')`.
+
+For another notation of a timestamp or duration, convert to a number, such as `int(timestamp)` for the Unix time in seconds or `duration.getSeconds()`, or take a part with functions such as `getHours()`.
 
 === Missing values
 
@@ -99,7 +107,7 @@ For keys that are valid CEL identifiers, `has(m.key)` checks for a key and `m.ke
 [#language]
 == Language and extensions
 
-Every context supports the full CEL language with its standard functions and macros, such as `has`, `all`, `exists`, `map` and `filter`. Two-variable comprehensions and `cel.bind` are not available. In OpenTelemetry mappings, use `vars` to name an intermediate value. Read a variable by its name, such as `vars.name`, `vars['name']` or `vars.?name`. Validation rejects a computed name and `vars` as a whole, such as `pick(vars, ['name'])`.
+Every context supports the full CEL language with its standard functions and macros, such as `has`, `all`, `exists`, `map` and `filter`. Two-variable comprehensions and `cel.bind` are not available. In OpenTelemetry mappings, use `vars` to name an intermediate value. Read a variable by its name, such as `vars.name`, `vars['name']` or `vars.?name`. Validation rejects a computed name and `vars` as a whole, such as `pick(vars, ['name'])`. In OpenTelemetry mappings and source data monitors, a macro variable cannot have the name of a variable of the context, such as `span` in `[1].map(span, span + 1)`.
 
 Two extensions are enabled in every context.
 
@@ -162,7 +170,7 @@ log.body: {
 
 `pick(log.body, ['status'])` returns `+{'status': {...}}+` and `omit(log.body, ['status', 'metadata'])` returns `+{'apiVersion': 'v1', 'kind': 'Pod', 'spec': {...}}+`.
 
-The keys must be a list of strings, and `omit` requires a map with string keys.
+The keys must be a list of strings, and the map must have string keys.
 
 [#select-prefix]
 === `selectPrefix`
@@ -209,7 +217,7 @@ tags.contains('source-type:pod')   // same as 'source-type' in tags && 'pod' in 
 tags.singleValue('namespace')      // 'default'
 ----
 
-Both functions are for maps of type `map<string, list<string>>`, such as `tags` or `source.tags` in a presentation. Validation rejects them on a map whose values are known not to be lists of strings, such as `properties` or `{'env': 'a'}`. On a map whose values are only known at evaluation, such as attributes or a variable, the value of the requested key must be a list of strings, otherwise the evaluation fails. `contains` on a string keeps its standard meaning: `'abc'.contains('b')` is `true`.
+Both functions are for maps of type `map<string, list<string>>`, such as `tags` or `source.tags` in a presentation. Validation rejects them on a map whose values are known not to be lists of strings, such as `properties` or `{'env': 'a'}`. On a map whose values are only known at evaluation, such as attributes or a variable, every key must be a string and the value of the requested key a list of strings, otherwise the evaluation fails. `contains` on a string keeps its standard meaning: `'abc'.contains('b')` is `true`.
 
 [#result-types]
 == Result types
@@ -236,7 +244,7 @@ Each field expects a kind of result. The field reference of each context names t
 
 |Number
 |`int`, `uint`, `double`, `string`, `dyn`
-|A string must contain a number, such as a component property.
+|A string must contain a number, such as a component property. Both branches of a condition need the same type, so write the fallback for a property as a string: `'replicas' in properties ? properties['replicas'] : '0'`.
 
 |Any
 |Any type
