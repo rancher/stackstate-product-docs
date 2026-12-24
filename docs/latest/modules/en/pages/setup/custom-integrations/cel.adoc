@@ -1,0 +1,270 @@
+= CEL expressions
+:description: Reference for the Common Expression Language (CEL) used by OpenTelemetry mappings, component presentations and monitors in SUSE Observability
+:page-languages: [en]
+:revdate: 2026-12-22
+:page-revdate: {revdate}
+
+{stackstate-product-name} uses the https://cel.dev/[Common Expression Language (CEL)] wherever a setting computes a value from data: OpenTelemetry mappings, component presentations and monitors. CEL is a small, safe expression language without side effects.
+
+Every context offers the same language, extensions and functions, described on this page. Contexts differ in the variables they provide, in how an expression is written into a field and in what happens when an evaluation fails.
+
+NOTE: This page describes {stackstate-product-name} {next-release-version} or later. In earlier versions the available extensions and functions differ per context.
+
+== Contexts
+
+[cols="1,2,2"]
+|===
+|Context |Used in |Variables and syntax
+
+|OpenTelemetry mappings
+|Conditions, actions, variables and output fields of component and relation mappings
+|xref:/setup/custom-integrations/otelmappings/schemas-ref.adoc#available-fields-per-signal[OpenTelemetry mapping schema]
+
+|Component presentations
+|Projections, highlight links, related resources, span filters and metric queries
+|xref:/setup/custom-integrations/presentation/interpolation.adoc#cel_context[Presentation interpolation]
+
+|Monitor PromQL queries
+|Queries of topological threshold and dynamic threshold monitors
+|xref:/setup/custom-integrations/monitors/schemas-ref.adoc#promql-cel[Monitor schema: PromQL interpolation]
+
+|Monitor templates
+|`urnTemplate` and `titleTemplate` of monitors
+|xref:/setup/custom-integrations/monitors/schemas-ref.adoc#_template_expressions[Monitor schema: expressions in templates]
+
+|Source data monitors
+|`sourceSelector`, `items`, `vars` and the result fields `health`, `title`, `reason`, `data` and `key` of monitors that judge the data of a component's source
+|`source` is a candidate source in `sourceSelector`, `sourceData` the selected source in `items`, and `item` one of the items in `vars` and the result fields. `name` is the component name and `now` the evaluation time. A monitor that used `optional.ofNonZeroValue` needs a condition instead, see <<optional-values>>.
+|===
+
+Where possible, expressions are checked when a setting is uploaded, for example when a StackPack is installed. A syntax error, an unknown variable or function, or a result of the wrong type then rejects the setting. Other errors only show during evaluation, for example a missing map key or a `dyn` value of the wrong type. What happens then depends on the context.
+
+To find the component of a stored span, the component mappings are evaluated again on that span. Stored spans keep resource and span attributes as text, and do not keep scope attributes. A mapping that reads scope attributes is not used for this lookup, and one that relies on an attribute being a number or a boolean can give another result than during ingestion.
+
+== Writing expressions
+
+New to CEL? The official https://cel.dev/tutorials/cel-get-started-tutorial[Get started with CEL] tutorial introduces the language, and the https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md[language definition] is the full reference. This section only covers the basics needed for {stackstate-product-name} settings.
+
+[#quoting-in-yaml]
+=== Quoting in YAML
+
+Settings are YAML files, and expressions are YAML strings. Use single quotes for CEL string literals inside a double-quoted YAML value:
+
+[,yaml]
+----
+typeName: "'my-type'"
+----
+
+The outer double quotes are YAML, the inner single quotes make a CEL string literal.
+
+[#strings]
+=== Strings
+
+Use the `+` operator to build strings from several parts, and the ternary operator for conditional values:
+
+[source]
+----
+'urn:opentelemetry:namespace/' + vars.namespace + ':service/' + vars.service
+
+'service.instance.id' in resource.attributes ?
+  resource.attributes['service.instance.id'] :
+  resource.attributes['service.name']
+----
+
+CEL does not convert types implicitly. Concatenating a string with a number fails, so convert other values with `string()`:
+
+[source]
+----
+resource.attributes['service.name'] + '/' + string(resource.attributes['process.pid'])
+----
+
+`string()` writes a timestamp in RFC 3339 in UTC, and a duration in seconds:
+
+[source]
+----
+string(timestamp('2024-01-02T03:04:05.500+02:00'))  // '2024-01-02T01:04:05.5Z'
+string(duration('1m30s'))                           // '90s'
+string(duration('1.5s'))                            // '1.5s'
+----
+
+`string()` does not convert a list or a map. Convert the elements instead, for example `values.map(v, string(v)).join(', ')`.
+
+For another notation of a timestamp or duration, convert to a number, such as `int(timestamp)` for the Unix time in seconds or `duration.getSeconds()`, or take a part with functions such as `getHours()`.
+
+=== Missing values
+
+Accessing a map key that does not exist fails the evaluation. Check for the key first, or use an <<optional-values,optional value>>:
+
+[source]
+----
+'service.namespace' in resource.attributes ? resource.attributes['service.namespace'] : 'default'
+
+resource.attributes[?'service.namespace'].orValue('default')
+----
+
+For keys that are valid CEL identifiers, `has(m.key)` checks for a key and `m.key` is short for `m['key']`. Use the bracket form for keys that contain `.` or `-`, such as `resource.attributes['service.name']`.
+
+[#language]
+== Language and extensions
+
+Every context supports the full CEL language with its standard functions and macros, such as `has`, `all`, `exists`, `map` and `filter`. Two-variable comprehensions and `cel.bind` are not available. In OpenTelemetry mappings, use `vars` to name an intermediate value. Read a variable by its name, such as `vars.name`, `vars['name']` or `vars.?name`. Validation rejects a computed name and `vars` as a whole, such as `pick(vars, ['name'])`. In OpenTelemetry mappings and source data monitors, a macro variable cannot have the name of a variable of the context, such as `span` in `[1].map(span, span + 1)`.
+
+Two extensions are enabled in every context.
+
+[#strings-extension]
+=== Strings extension
+
+The https://github.com/google/cel-go/blob/master/ext/README.md#strings[strings extension] adds string functions such as `split`, `replace`, `substring`, `lowerAscii` and `join`:
+
+[source]
+----
+'service.name'.split('.')             // ['service', 'name']
+['a', 'b'].join('/')                  // 'a/b'
+----
+
+`format` is not supported. Build the string with `+` and `string()` instead.
+
+[#optional-values]
+=== Optional values
+
+The https://github.com/cel-expr/cel-spec/wiki/proposal-246[optional values] extension handles values that may be absent. `m.?key` and `m[?'key']` return an optional value, which `orValue` turns into a value with a default:
+
+[source]
+----
+log.body.?metadata.?labels.orValue({})
+span.attributes[?'http.route'].orValue(span.name)
+----
+
+Optional access can be chained: `a.?b.?c` is absent when `b` or `c` is missing. A variable keeps an optional value, so `vars.name.orValue('unknown')` works when `name` is `resource.attributes[?'service.name']`. A string, boolean or map field does not accept an optional value itself, so finish with `orValue` or `value`.
+
+`optional.ofNonZeroValue` is not supported. Use a condition instead, such as `name != '' ? optional.of(name) : optional.none()`.
+
+[#custom-functions]
+== {stackstate-product-name} functions
+
+The following functions are available in every context.
+
+[#pick-omit]
+=== `pick` and `omit`
+
+`pick(map, keys)` returns a map with only the given keys. `omit(map, keys)` returns a map without them. Keys that are not in the map are ignored.
+
+[source]
+----
+pick(log.body, ['status', 'conditions'])
+omit(log.body, ['status', 'metadata'])
+----
+
+Given:
+
+[source]
+----
+log.body: {
+  'apiVersion': 'v1',
+  'kind': 'Pod',
+  'metadata': {...},
+  'spec': {...},
+  'status': {...}
+}
+----
+
+`pick(log.body, ['status'])` returns `+{'status': {...}}+` and `omit(log.body, ['status', 'metadata'])` returns `+{'apiVersion': 'v1', 'kind': 'Pod', 'spec': {...}}+`.
+
+The keys must be a list of strings, and the map must have string keys.
+
+[#select-prefix]
+=== `selectPrefix`
+
+`selectPrefix(map, prefix)` returns the entries whose key starts with `prefix`, with the prefix removed from the key. It is designed for `tags`, where each value is a list:
+
+* A list with one element is replaced by that element.
+* Other lists are left out, because they have no single value.
+* Other values are kept as they are.
+
+[source]
+----
+selectPrefix(tags, 'label_')
+selectPrefix(properties, 'selector_')
+----
+
+Given the tags `label_app:cart`, `label_tier:web` and `label_env:a`, `label_env:b`, `selectPrefix(tags, 'label_')` returns `{'app': 'cart', 'tier': 'web'}`.
+
+The result is a `map<string, dyn>`. Values other than lists keep their type, so a selected attribute can be a number or a map.
+
+[#tag-functions]
+=== Tag functions
+
+Component tags are available as `tags`, a `map<string, list<string>>`. A tag key can have zero, one or several values, for example `tags['source-type'] == ['pod', 'virt-launcher']`.
+
+Standard CEL already works on this map:
+
+[source]
+----
+'source-type' in tags                                 // the key exists
+'source-type' in tags && 'pod' in tags['source-type'] // the key has the value pod
+tags.namespace                                        // the list of values of namespace
+has(tags.namespace)                                   // same as 'namespace' in tags
+----
+
+Two functions make common tag lookups shorter:
+
+* `tags.contains('key:value')` returns `true` when the key has the value among its values. The tag is split at the first `:`, so `tags.contains('k:a:b')` looks for the value `a:b` of key `k`. A tag without `:` or a missing key returns `false`.
+* `tags.singleValue('key')` returns the value of a key that has exactly one value, and an empty string when the key is missing or has several values. Use it where a single string is required, such as in PromQL or STQL templates.
+
+[source]
+----
+tags.contains('source-type:pod')   // same as 'source-type' in tags && 'pod' in tags['source-type']
+tags.singleValue('namespace')      // 'default'
+----
+
+Both functions are for maps of type `map<string, list<string>>`, such as `tags` or `source.tags` in a presentation. Validation rejects them on a map whose values are known not to be lists of strings, such as `properties` or `{'env': 'a'}`. On a map whose values are only known at evaluation, such as attributes or a variable, every key must be a string and the value of the requested key a list of strings, otherwise the evaluation fails. `contains` on a string keeps its standard meaning: `'abc'.contains('b')` is `true`.
+
+[#result-types]
+== Result types
+
+Each field expects a kind of result. The field reference of each context names the kind, for example `<cel-string>` in OpenTelemetry mappings and `cel:string` in presentations. Every context accepts the same types for each kind.
+
+`dyn` is the type of a value that is only known during evaluation, such as an attribute value from `map<string, dyn>`. A `dyn` expression passes the check for every kind, and its value is checked during evaluation.
+
+[cols="1,2,3"]
+|===
+|Kind |Accepted types |During evaluation
+
+|String
+|`string`, `int`, `uint`, `double`, `dyn`
+|Numbers are converted to text. Booleans, lists, maps, timestamps and durations fail; convert them explicitly, for example with `string()`, see <<strings>>.
+
+|Boolean
+|`bool`, `dyn`
+|The value must be a boolean.
+
+|Map
+|Any map, `dyn`
+|Integer keys are converted to text. Boolean keys fail, and so do keys that become the same text, such as `1` and `'1'`.
+
+|Number
+|`int`, `uint`, `double`, `string`, `dyn`
+|A string must contain a number, such as a component property. Both branches of a condition need the same type, so write the fallback for a property as a string: `'replicas' in properties ? properties['replicas'] : '0'`.
+
+|Any
+|Any type
+|Any value.
+|===
+
+Numbers convert to text, in a string field or with `string()`, in the shortest form that represents them exactly. A whole double has no decimals, and very large or small values use an exponent:
+
+[cols="1,1"]
+|===
+|Expression |Text
+
+|`42`        |`42`
+|`1.0`       |`1`
+|`1.5`       |`1.5`
+|`2.0 / 3.0` |`0.6666666666666666`
+|`0.00001`   |`1e-05`
+|`1234567.0` |`1.234567e+06`
+|===
+
+== Trying expressions
+
+An online CEL playground such as https://playcel.undistro.io/ helps to check the syntax of an expression. It does not offer the {stackstate-product-name} functions and variables.

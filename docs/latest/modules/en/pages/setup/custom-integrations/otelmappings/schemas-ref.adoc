@@ -221,7 +221,7 @@ For each contributing source, the merged component additionally carries two pres
 * `source-type:<value>` — the `typeName` produced by that source.
 * `source-name:<value>` — the `name` produced by that source.
 
-These labels are injected at synthesis time, so they appear on every component (single-source as well as merged). Query them with STQL (for example, `label = 'source-type:pod'`) or, in component-presentation CEL contexts, with the multi-value `tags` map described in <<Multi-value tag access in CEL>>.
+These labels are injected at synthesis time, so they appear on every component (single-source as well as merged). Query them with STQL (for example, `label = 'source-type:pod'`) or, in component presentations, with the multi-value `tags` map and the xref:/setup/custom-integrations/cel.adoc#tag-functions[tag functions].
 
 [NOTE]
 ====
@@ -237,6 +237,7 @@ Each level may define:
 * A condition: a CEL boolean expression.
 * An action: what to do if the condition matches.
 
+[#available-fields-per-signal]
 === Available fields per signal
 
 The selected signal determines which data structures and attributes are available for expression evaluation.
@@ -284,7 +285,7 @@ Provides access to:
 * scope.name, scope.version, scope.attributes
 * log.eventName, log.attributes, log.body
 
-The `log.body` field contains the complete log record payload and can be used with `pick()` and `omit()` functions for field selection.
+The `log.body` field contains the complete log record payload. Use the xref:/setup/custom-integrations/cel.adoc#custom-functions[`pick()` and `omit()` functions] to select fields from it.
 
 Examples:
 
@@ -292,9 +293,9 @@ Examples:
 ----
 log.attributes['k8s.resource.api_group'] == 'some_resource.k8s.io'
 # Filter log body to extract only status fields
-${pick(log.body, ['status', 'conditions'])}
+pick(log.body, ['status', 'conditions'])
 # Extract configuration, excluding status
-${omit(log.body, ['status'])}
+omit(log.body, ['status'])
 ----
 
 === Conditions and actions
@@ -433,7 +434,7 @@ Output fields:
 * Use CEL expressions to dynamically generate values.
 * May reference any fields that are available at the deepest input-level matched by the input filters. For example, if the input selection has the `CREATE` action at the span-level, resource, scope and span fields can be used.
 
-If the value for a field doesn't need to be dynamically generated, a CEL string literal can be used where the schema specifies a `<cel-string>` expression. Since expression values are YAML strings containing CEL, use single quotes for CEL string literals inside double-quoted YAML values. For example: `typeName: "'my-type'"` (the outer double quotes are YAML, the inner single quotes make it a CEL string literal).
+If the value for a field doesn't need to be dynamically generated, a CEL string literal can be used where the schema specifies a `<cel-string>` expression, for example `typeName: "'my-type'"`. See xref:/setup/custom-integrations/cel.adoc#quoting-in-yaml[quoting in YAML].
 
 === Required vs. Optional Subsections
 
@@ -584,215 +585,46 @@ Result: the component has the properties `selector_app` with value `cart` and `s
 
 When the same property key is produced under both `required` and `optional`, the value from `required` is used.
 
-== CEL expression (`<cel-*>`) explanation:
+[#cel-expressions]
+== CEL expressions (`<cel-*>`)
 
-All expression fields use standard CEL syntax. Expressions are not wrapped in `${...}` — write plain CEL directly.
+All expression fields use https://cel.dev/[CEL]. The language, the extensions and the functions, such as `pick` and `omit`, are described in xref:/setup/custom-integrations/cel.adoc[CEL expressions]. Expressions are not wrapped in `+${...}+`; write plain CEL directly.
 
-* `<cel-string>` - needs to return a string; can be one of:
+The variables are the fields of the signal, described in <<available-fields-per-signal>>, and `vars`, described in <<Variables (vars)>>.
+
+The field kinds in the schema accept these xref:/setup/custom-integrations/cel.adoc#result-types[result types]:
+
+* `<cel-string>` - a string, for example:
 ** string literal (e.g., `'hello'`)
 ** string expression (e.g., `resource.attributes['service.name']`)
 ** string concatenation using the `+` operator (e.g., `'urn:opentelemetry:namespace/' + resource.attributes['namespace'] + ':service/' + resource.attributes['service.name']`)
-* `<cel-boolean>` - needs to return a boolean; can be one of:
+* `<cel-boolean>` - a boolean, for example:
 ** boolean literal (e.g., `true`)
 ** boolean expression (e.g., `'namespace' in resource.attributes`)
-* `<cel-map>` - needs to return a map; can be one of:
+* `<cel-map>` - a map, for example:
 ** map literal (e.g., `{'a': 1, 'b': 'two'}`)
 ** map expression (e.g., `resource.attributes`)
-* `<cel-expression>` - returns "any" type, can be one of:
+* `<cel-expression>` - any type, for example:
 ** string expression
 ** boolean expression
 ** map expression (e.g., `resource.attributes` - returns the attribute map)
 ** list expression (e.g., `resource.attributes['process.command_args']` - returns a list)
 
-=== String concatenation
+Attribute values are `dyn`: their type is only known during evaluation. Convert a value explicitly to concatenate it with a string, for example `+'pid-' + string(resource.attributes['process.pid'])+`.
 
-Use the `+` operator to build strings from multiple parts. For example:
+=== Configuration and status
 
-[source]
-----
-'urn:opentelemetry:namespace/' + vars.namespace + ':service/' + vars.service
-----
-
-For conditional string construction, use the ternary operator:
-
-[source]
-----
-'service.instance.id' in resource.attributes ?
-  resource.attributes['service.name'] + ' - ' + resource.attributes['service.instance.id'] :
-  resource.attributes['service.name'] + ' - instance'
-----
-
-==== Type casting for non-string values
-
-CEL is strongly typed and does not automatically convert types during concatenation. When concatenating values of different types, you must explicitly cast non-string types to strings.
-
-For example, if `process.pid` is an integer (e.g., `1`), this expression will fail:
-
-[source]
-----
-resource.attributes['service.name'] + '/' + resource.attributes['process.pid']
-----
-
-The correct form requires casting the non-string value to a string using `string()`:
-
-[source]
-----
-resource.attributes['service.name'] + '/' + string(resource.attributes['process.pid'])
-----
-
-=== CEL language reference
-
-CEL is a safe, side-effect-free expression language designed for configuration and policy use cases. In the context of OpenTelemetry topology mappings, CEL is used to:
-
-* Define conditions that decide whether a mapping applies
-* Compute variables from telemetry attributes
-* Build identifiers, names, and tags dynamically
-
-Expressions are evaluated against a well-defined, typed context derived from the OpenTelemetry signal being processed (for example, resource, scope, span, metric, or datapoint).
-
-Visit https://github.com/google/cel-spec/blob/master/doc/langdef.md[CEL's langdef] for a thorough reference.
-
-An online CEL playground like https://playcel.undistro.io/ is a helpful tool to do quick expression validity checks.
-
-==== Custom CEL functions for field selection
-
-The following custom functions are available for selecting or filtering fields from maps:
-
-**`pick(map, ['key1', 'key2', ...])`**
-
-Returns a new map containing only the specified keys from the input map.
-
-Usage: Extract a subset of fields (e.g., for status information)
-
-Example:
-[,yaml]
-----
-status: ${pick(log.body, ['status', 'conditions', 'lastUpdate'])}
-----
-
-Given:
-[source]
-----
-log.body: {
-  'apiVersion': 'v1',
-  'kind': 'Pod',
-  'spec': {...},
-  'status': {...},
-  'conditions': [...],
-  'lastUpdate': '2026-03-30T10:00:00Z'
-}
-----
-
-Result: `{ 'status': {...}, 'conditions': [...], 'lastUpdate': '2026-03-30T10:00:00Z' }`
-
-**`omit(map, ['key1', 'key2', ...])`**
-
-Returns a new map excluding the specified keys from the input map.
-
-Usage: Extract all fields except specific ones (e.g., for configuration, excluding status)
-
-Example:
-[,yaml]
-----
-configuration: ${omit(log.body, ['status', 'metadata'])}
-----
-
-Given:
-[source]
-----
-log.body: {
-  'apiVersion': 'v1',
-  'kind': 'Pod',
-  'metadata': {...},
-  'spec': {...},
-  'status': {...}
-}
-----
-
-Result: `{ 'apiVersion': 'v1', 'kind': 'Pod', 'spec': {...} }`
-
-**Use in output fields**
-
-These functions are particularly useful for populating component configuration and status fields:
+`pick` and `omit` are particularly useful for populating component configuration and status fields:
 
 [,yaml]
 ----
 output:
   required:
-    configuration: ${omit(log.body, ['status'])}    # Everything except status
-    status: ${pick(log.body, ['status'])}           # Only status field
+    configuration: "omit(log.body, ['status'])"    # Everything except status
+    status: "pick(log.body, ['status'])"           # Only status field
 ----
 
 This pattern separates component configuration (spec) from operational state (status).
-
-[#multi-value-tag-access-in-cel]
-=== Multi-value tag access in CEL
-
-Component-presentation CEL contexts expose component tags as a multi-value map:
-
-[source]
-----
-tags: map<string, list<string>>
-----
-
-A tag key can have zero, one, or many values, for example:
-
-[source]
-----
-tags['source-type'] == ['pod', 'virt-launcher']
-----
-
-Use standard CEL map/list membership for existence checks and value matching:
-
-[,yaml]
-----
-# Standard CEL: check whether a tag key exists
-${'source-type' in tags}
-
-# Standard CEL: check whether a key exists and one of its values is present
-${'source-type' in tags && 'pod' in tags['source-type']}
-----
-
-For tag keys that are valid CEL identifiers, field selection is also supported as standard CEL shorthand for map access. It returns the list of values for the key:
-
-[,yaml]
-----
-# Standard CEL: equivalent to tags['namespace']; returns list<string>
-${tags.namespace}
-
-# Standard CEL: equivalent to 'namespace' in tags
-${has(tags.namespace)}
-----
-
-Use bracket access for keys that are not valid CEL identifiers, such as keys containing `-` or `.`:
-
-[,yaml]
-----
-${tags['source-type']}
-${tags['service.name']}
-----
-
-Use a guard before indexing when the key may be absent. For keys that are valid CEL identifiers, `has(tags.namespace)` is a standard CEL field-presence check. For all keys, including keys that contain `-` or `.`, use the standard `in` operator for map-key and list-value membership.
-
-The following StackState-specific helper functions are also available in component-presentation CEL contexts:
-
-* `tags.contains('key:value')` — returns `true` when `tags` contains key `key` and one of its values is `value`. This is a convenience helper equivalent to the standard CEL expression `'key' in tags && 'value' in tags['key']`. It also works on `source.tags`, for example `source.tags.contains('source-type:pod')`.
-* `tags.singleValue('key')` — returns the value for `key` when the key has exactly one value. Returns an empty string if the key is missing or has multiple values. This is useful in places where a plain string is required, such as PromQL or STQL template interpolation.
-* `selectPrefix(tags, 'prefix_')` — returns a `map<string, string>` for tag keys that start with `prefix_`, with the prefix stripped from the returned keys. Entries with missing or multiple values are omitted because the result map contains single string values.
-
-Examples:
-
-[,yaml]
-----
-# StackState helper: same result as 'source-type' in tags && 'pod' in tags['source-type']
-${tags.contains('source-type:pod')}
-
-# StackState helper: single-value extraction
-${tags.singleValue('namespace')}
-
-# StackState helper: extract single-value tags with a common prefix
-${selectPrefix(tags, 'label_')}
-----
 
 == Common patterns and best practices
 
