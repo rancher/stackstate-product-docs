@@ -1,6 +1,6 @@
 = Change the sizing profile
 :description: Move a SUSE Observability installation between sizing profiles, either with a Helm upgrade within non-HA or HA, or by reinstalling from a backup between non-HA and HA
-:revdate: 2026-11-11
+:revdate: 2026-12-28
 :page-revdate: {revdate}
 
 [#_overview]
@@ -35,115 +35,28 @@ Always take a backup before you change the profile, and verify that it can be re
 [#_change_the_profile_with_a_helm_upgrade]
 == Change the profile with a Helm upgrade
 
-Changing the profile in the values and running `helm upgrade` works only when no persistent volume has to change size. Kubernetes does not allow the `volumeClaimTemplates` of a StatefulSet to change, so an upgrade that changes a volume size is rejected:
+Set the new profile in your values and run the same `helm upgrade` command that you used for the installation, with `--wait --timeout 30m` or a longer timeout. When the new profile gives a volume more space, the migration controller expands its PVCs during the upgrade, as described in xref:/setup/install-stackstate/kubernetes_openshift/resize_volumes.adoc[Resize persistent volumes]. This needs a storage class that allows volume expansion.
 
-----
-StatefulSet.apps "suse-observability-kafka" is invalid: spec: Forbidden: updates to statefulset spec for fields other than 'replicas', 'ordinals', 'template', ... are forbidden
-----
+[#_volumes_that_would_shrink]
+=== Volumes that would shrink
 
-A rejected upgrade is not harmless. Helm applies part of the release before it fails, which can restart pods. Compare the volume sizes and prepare the volumes before you upgrade.
+Volumes can grow but never shrink. When the new profile gives a volume less space, the existing PVCs keep their size, but replicas that the StatefulSet creates later get the smaller size. To keep all volumes the same size, set the current size explicitly in your values. For example, to keep ClickHouse at its current 100Gi:
 
-[#_compare_the_volume_sizes]
-=== Compare the volume sizes
-
-Render the chart with the new profile and ask the Kubernetes API server whether it accepts the result. Use the chart version you installed and the values that are in use now, and replace the namespace and release name:
-
-[,bash]
-----
-helm get values suse-observability --namespace suse-observability > current-values.yaml
-
-helm template suse-observability suse-observability/suse-observability \
-  --version <CHART_VERSION> \
-  --namespace suse-observability \
-  --values current-values.yaml \
-  --set global.suseObservability.sizing.profile=<NEW_PROFILE> > new.yaml
-
-kubectl --namespace suse-observability apply --dry-run=server --server-side --force-conflicts -f new.yaml
-----
-
-Every StatefulSet that reports `Forbidden: updates to statefulset spec` has a volume size that differs from the one in the cluster. To see the current sizes:
-
-[,bash]
-----
-kubectl --namespace suse-observability get statefulset \
-  -o custom-columns='NAME:.metadata.name,SIZE:.spec.volumeClaimTemplates[*].spec.resources.requests.storage'
-----
-
-[NOTE]
-====
-`helm upgrade --dry-run=server` does not detect this problem and succeeds even when the real upgrade is rejected.
-====
-
-[#_handle_each_volume_that_changes]
-=== Handle each volume that changes
-
-Volumes can grow but cannot shrink. For every volume that differs, choose one of the following:
-
-Volume grows::
-Resize the volume as described in xref:/setup/data-management/data_retention.adoc#_resizing_storage[Resizing storage]: patch the PVCs, then delete the StatefulSet with `--cascade=orphan` and run the upgrade. This needs a storage class with `allowVolumeExpansion: true`. Most CSI drivers expand the volume online, without restarting the pod.
-
-Volume would shrink::
-Keep the current size by setting it explicitly in your values. The chart then renders the same size as the cluster and the StatefulSet is unchanged. For example, to keep ClickHouse at its current 100Gi:
-+
 [,yaml]
 ----
 clickhouse:
   persistence:
     size: 100Gi
 ----
-+
-Use the keys in the table below.
 
-The volume sizes per profile are in the <<_volume_sizes_per_profile,table at the end of this page>>. The sizes that differ between two profiles can differ in either direction, so check each pair. For example, `150-ha` gives ClickHouse 100Gi but `250-ha` only 50Gi, so an upgrade from `150-ha` to `250-ha` shrinks ClickHouse unless you set it explicitly. A downgrade from `250-ha` to `150-ha` is rejected for the opposite reason on Elasticsearch, because its volumes are larger in `250-ha`, and it grows ClickHouse from 50Gi to 100Gi.
+The keys are listed in xref:/setup/install-stackstate/kubernetes_openshift/resize_volumes.adoc#_values_keys[Resize persistent volumes]. The volume sizes per profile are in the <<_volume_sizes_per_profile,table at the end of this page>>. The sizes that differ between two profiles can differ in either direction, so check each pair. For example, `150-ha` gives ClickHouse 100Gi but `250-ha` only 50Gi, so an upgrade from `150-ha` to `250-ha` would shrink ClickHouse. A downgrade from `250-ha` to `150-ha` would shrink Elasticsearch, and it grows ClickHouse from 50Gi to 100Gi.
 
-[cols="2,3",options="header"]
-|===
-| Volume | Values key
+To see the current sizes:
 
-| Elasticsearch
-| `elasticsearch.volumeClaimTemplate.resources.requests.storage`
-
-| ClickHouse
-| `clickhouse.persistence.size`
-
-| Kafka
-| `kafka.persistence.size`
-
-| StackGraph (HBase, non-HA)
-| `hbase.stackgraph.persistence.size`
-
-| HDFS data nodes (HA)
-| `hbase.hdfs.datanode.persistence.size`
-
-| VictoriaMetrics
-| `victoria-metrics-0.server.persistentVolume.size`, and `victoria-metrics-1.server.persistentVolume.size` for HA
-
-| ZooKeeper
-| `zookeeper.persistence.size`
-|===
-
-[#_example_kafka_when_moving_from_10_nonha_to_20_nonha]
-=== Example: Kafka when moving from `10-nonha` to `20-nonha`
-
-Kafka is the only volume that differs between these two profiles: 60Gi in `10-nonha` and 100Gi in `20-nonha`.
-
-. Patch the Kafka PVC:
-+
 [,bash]
 ----
-kubectl --namespace suse-observability patch pvc data-suse-observability-kafka-0 \
-  -p '{"spec":{"resources":{"requests":{"storage":"100Gi"}}}}'
+kubectl --namespace suse-observability get pvc
 ----
-. Wait until `kubectl get pvc` shows the new capacity.
-. Delete the StatefulSet and keep its pods:
-+
-[,bash]
-----
-kubectl --namespace suse-observability delete statefulset suse-observability-kafka --cascade=orphan
-----
-. Set the new profile in your values and run the same `helm upgrade` command that you used for the installation.
-
-To go back from `20-nonha` to `10-nonha`, keep Kafka at 100Gi by setting `kafka.persistence.size: 100Gi` in your values. Without it the downgrade is rejected.
 
 [#_kafka_partitions]
 === Kafka partitions

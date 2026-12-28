@@ -1,7 +1,7 @@
 = Data retention
 :description: Configure data retention periods for topology graphs, events, logs, and metrics to manage storage space and performance in SUSE Observability
 :page-languages: [en, de, es, fr, ja, pt, zh]
-:revdate: 2025-07-10
+:revdate: 2026-12-28
 :page-revdate: {revdate}
 
 == Overview
@@ -139,7 +139,7 @@ stackstate:
       retention: 30
 ----
 
-The disk space available for Elasticsearch is configured via the `elasticsearch.volumeClaimTemplate.resources.requests.storage` key. To change this value after the initial installation some xref:/setup/data-management/data_retention.adoc#_resizing_storage[extra steps are required].
+The disk space available for Elasticsearch is configured via the `elasticsearch.volumeClaimTemplate.resources.requests.storage` key. To change this value after the initial installation, see xref:/setup/data-management/data_retention.adoc#_resizing_storage[Resizing storage].
 
 [NOTE] 
 =====
@@ -167,7 +167,7 @@ victoria-metrics-1:
     retentionPeriod: 15 # months
 ----
 
-To change the volume size after the initial installation some xref:/setup/data-management/data_retention.adoc#_resizing_storage[extra steps are required].
+To change the volume size after the initial installation, see xref:/setup/data-management/data_retention.adoc#_resizing_storage[Resizing storage].
 
 To change the retention period override both `retentionPeriod` keys with the same value in your custom values.yaml and xref:/setup/data-management/data_retention.adoc#_update_stackstate[update SUSE Observability]:
 
@@ -185,76 +185,4 @@ After making changes to the values.yaml SUSE Observability needs to be updated t
 [#_resizing_storage]
 == Resizing storage
 
-In most clusters it is possible to resize a persistent volume after it has been created and without interrupting the operation of applications at all. However this cannot be done by simply changing the configured storage size in the values.yaml of the SUSE Observability Helm chart. Instead several steps are needed:
-
-. Verify the used storage class can be resized
-. Resize the volumes
-. Update values.yaml and apply change (optional but recommended)
-
-The examples below use the VictoriaMetrics storage as an example. {stackstate-product-name} is installed in the `suse-observability` namespace. The volume is resized to 500Gi.
-
-[#_verify_the_storage_class_supports_resizing]
-=== Verify the storage class supports resizing
-
-Use the following `kubectl` commands to get the storage class used and check that the `allowVolumeExpansion` is set to true.
-
-[,bash]
-----
-# Get the PVC's for SUSE Observability
-kubectl get pvc --namespace suse-observability
-
-# There is a storage class column in the output, copy it and use it to describe the storage class
-kubectl describe storageclass <storage-class-name>
-----
-
-Verify that the output contains this line:
-
-----
-AllowVolumeExpansion:  True
-----
-
-If the line is absent or if it is set to `False` please consult with your Kubernetes administrator if resizing is supported and can be enabled.
-
-[#_resize_the_volumes]
-=== Resize the volumes
-
-The {stackstate-product-name} Helm chart creates a stateful set, which has a template to create the persistent volume claim (PVC). This template is only used to create the PVC once, after which it is not be applied anymore and it is also not allowed to change it. Hence, to make the PVCs bigger, the PVC itself needs to be edited.
-
-To change the PVC size use the following commands:
-
-[,bash]
-----
-# Get the PVC's for SUSE Observability, allows us to check the current size and copy the name of the PVC to modify it with the next command
-kubectl get pvc --namespace suse-observability
-
-# Patch the PVC's specified size, change it to 500Gi
-kubectl patch pvc server-volume-stackstate-victoria-metrics-0-0 -p '{"spec":{"resources": { "requests": { "storage": "500Gi" }}}}'
-
-# Get the PVC's again to verify if it was resized, depending on the provider this can take a while
-kubectl get pvc --namespace suse-observability
-----
-
-[#_update_values_yaml_and_apply_the_change]
-=== Update values.yaml and apply the change
-
-The change made to the Persistent Volume Claim (PVC) remains for the lifetime of the PVC, but whenever a clean install is done it is lost. After resizing the PVC, there is a discrepancy between the cluster state and the definition of the desired state in the values.yaml. Therefore, it is recommended to update the values.yaml as well. To circumvent the fact that this change is not allowed, first remove the stateful set (but keep the pods running) to re-create it with the new settings.
-
-[NOTE]
-====
-This step does not change the size of the PVC itself, so only doing this step will result in no changes at all to the running environment.
-====
-
-First edit your values.yaml to update the volume size for the PVC's you've just resized. See the sections on xref:/setup/data-management/data_retention.adoc#_retention_of_metrics[Metrics] or xref:/setup/data-management/data_retention.adoc#_retention_of_events_traces_and_logs[Events and Logs].
-
-Now remove the stateful set for the application(s) for which the storage has been changed:
-
-[,bash]
-----
-# List all stateful sets, check that all are ready, if not please troubleshoot that first
-kubectl get statefulset --namespace suse-observability
-
-# Delete the
-kubectl delete statefulset --namespace suse-observability stackstate-victoria-metrics-0 --cascade=orphan
-----
-
-Finally xref:/setup/data-management/data_retention.adoc#_update_[update SUSE Observability] with the new settings.
+To resize a volume, change its size in your values.yaml and xref:/setup/data-management/data_retention.adoc#_update_suse_observability[update SUSE Observability]. The migration controller expands the persistent volume claims during the upgrade. The storage class must allow volume expansion, and volumes cannot shrink. See xref:/setup/install-stackstate/kubernetes_openshift/resize_volumes.adoc[Resize persistent volumes].
