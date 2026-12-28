@@ -1,0 +1,171 @@
+= Resize persistent volumes
+:description: Grow the persistent volumes of SUSE Observability by changing their size in the Helm values; the migration controller expands the volumes during the upgrade
+:revdate: 2026-12-28
+:page-revdate: {revdate}
+
+[#_overview]
+== Overview
+
+The StatefulSets of {stackstate-product-name} that use persistent volumes are managed by the migration controller, a Deployment named `suse-observability-migration-controller` that the Helm chart installs. To give a volume more space, raise its size in your values and run `helm upgrade`. The controller expands the persistent volume claims (PVCs) and updates the StatefulSet. You do not need to patch PVCs or delete StatefulSets.
+
+Volumes can grow but never shrink.
+
+[NOTE]
+====
+The migration controller is available starting with {stackstate-product-name} {next-release-version}. For earlier versions, resize the volumes manually as described in xref:/setup/data-management/data_retention.adoc#_resizing_storage[Resizing storage].
+====
+
+[#_requirements]
+== Requirements
+
+The storage class of the volume must allow volume expansion. Check the storage class of the PVCs:
+
+[,bash]
+----
+kubectl --namespace suse-observability get pvc
+kubectl describe storageclass <storage-class-name>
+----
+
+The output must contain this line:
+
+----
+AllowVolumeExpansion:  True
+----
+
+If it is absent or `False`, ask your Kubernetes administrator whether the storage driver supports expansion and whether it can be enabled. Without it the controller does not resize anything, and the upgrade fails. See <<_troubleshooting>>.
+
+[#_resize_a_volume]
+== Resize a volume
+
+. Set the new size in your values, using the key from the <<_values_keys,table below>>. For example, to grow every Kafka volume to 200Gi:
++
+[,yaml]
+----
+kafka:
+  persistence:
+    size: 200Gi
+----
+. Run the same `helm upgrade` command that you used for the installation, with `--wait --timeout 30m` or a longer timeout. Do not use `--atomic` or `--rollback-on-failure`.
+
+During the upgrade the controller:
+
+. Expands each PVC that is smaller than the new size and waits until it reports the new capacity.
+. Restarts a pod only when its storage driver needs a restart to grow the file system. Most drivers grow it online, without restarting the pod.
+. Recreates the StatefulSet with the new size and keeps its pods running, so new replicas also get the new size.
+
+The controller pod becomes ready when all volumes are resized and every StatefulSet is ready, so `helm upgrade --wait` finishes only then. If the upgrade fails or times out, fix the cause and run it again. The controller continues from where it stopped.
+
+[#_storage_classes_that_expand_only_detached_volumes]
+== Storage classes that expand only detached volumes
+
+Some storage drivers can expand a volume only while no pod uses it. List the storage classes of these drivers in your values:
+
+[,yaml]
+----
+global:
+  suseObservability:
+    migrationController:
+      offlineStorageClasses:
+        - <storage-class-name>
+----
+
+For a volume with one of these storage classes, the controller stops the StatefulSet before the resize: it deletes the StatefulSet and its pods, expands the PVCs, waits for the new capacity and creates the StatefulSet again. The datastore is unavailable during the resize, so plan a maintenance window. Volumes of these storage classes are resized before any other volume.
+
+If the resize fails, the controller creates the StatefulSet again with the old size, so the datastore keeps running, and records an `OfflineResizeBlocked` warning event. The controller does not try the same size again, so it does not take the datastore down on every attempt. Fix the cause and set a different size, or remove the annotation from the PVCs to retry the same size:
+
+[,bash]
+----
+kubectl --namespace suse-observability annotate pvc <pvc-name> migration-controller.observability.suse.com/offline-resize-failed-
+----
+
+Leave this list empty for drivers that expand volumes online, which most CSI drivers do. For a driver that expands the volume online but needs a pod restart to grow the file system, the list is not needed: the controller restarts those pods itself.
+
+[#_values_keys]
+== Values keys
+
+[cols="2,3",options="header"]
+|===
+| Volume | Values key
+
+| Elasticsearch
+| `elasticsearch.volumeClaimTemplate.resources.requests.storage`
+
+| ClickHouse
+| `clickhouse.persistence.size`
+
+| Kafka
+| `kafka.persistence.size`
+
+| ZooKeeper
+| `zookeeper.persistence.size`
+
+| VictoriaMetrics
+| `victoria-metrics-0.server.persistentVolume.size`, and `victoria-metrics-1.server.persistentVolume.size` for HA
+
+| StackGraph (HBase, non-HA)
+| `hbase.stackgraph.persistence.size`
+
+| Tephra (non-HA)
+| `hbase.tephra.persistence.size`
+
+| HDFS data nodes (HA)
+| `hbase.hdfs.datanode.persistence.size`
+
+| HDFS name node (HA)
+| `hbase.hdfs.namenode.persistence.size`
+
+| vmagent
+| `stackstate.components.vmagent.persistence.size`
+
+| Workload observer
+| `stackstate.components.workloadObserver.persistence.size`
+
+| AI Assistant
+| `stackstate.components.aiAssistant.persistence.size`
+|===
+
+A size that you do not set comes from the sizing profile. The default sizes per profile are in xref:/setup/install-stackstate/kubernetes_openshift/change_sizing_profile.adoc#_volume_sizes_per_profile[Change the sizing profile].
+
+[#_smaller_sizes]
+== Smaller sizes
+
+The controller never shrinks a PVC. When the size in your values is smaller than an existing PVC, the PVC keeps its size, and the StatefulSet gets the smaller size for replicas that it creates later. The controller records a `VolumeLargerThanDesired` or `TemplateSmallerThanPVC` warning event. To avoid volumes of different sizes, set the size in your values to the current size of the PVCs.
+
+To make a volume smaller, reinstall and restore from a backup, as described in xref:/setup/install-stackstate/kubernetes_openshift/change_sizing_profile.adoc#_move_between_non_ha_and_ha[Move between non-HA and HA].
+
+[#_troubleshooting]
+== Troubleshooting
+
+The controller records Kubernetes events on the PVCs, pods and StatefulSets it changes, and on its own pod. To see them, and the controller log:
+
+[,bash]
+----
+kubectl --namespace suse-observability get events --sort-by=.lastTimestamp | grep -E 'Volume|Resize|StorageClass|Migration'
+kubectl --namespace suse-observability logs deployment/suse-observability-migration-controller
+----
+
+[cols="2,3",options="header"]
+|===
+| Event | Meaning
+
+| `VolumeResized`
+| The PVC has the new capacity.
+
+| `PodRestartedForResize`
+| The pod was restarted so that its file system could grow.
+
+| `StorageClassNotExpandable`
+| The storage class does not allow volume expansion. Nothing was changed. Enable expansion, or set the size back to the current size of the PVCs, and run the upgrade again.
+
+| `VolumeResizeInfeasible`, `VolumeResizeFailed`
+| The storage driver rejected the resize, for example because of a quota or the maximum size of the volume type. The event shows the message of the driver.
+
+| `OfflineResizeBlocked`
+| The resize of a volume with an <<_storage_classes_that_expand_only_detached_volumes,offline storage class>> failed earlier, and the controller does not retry it.
+
+| `UnsupportedTemplateChange`
+| The upgrade changes more than the size of a volume, such as its storage class or access mode. The controller only changes sizes. Nothing was changed.
+
+| `MigrationStepFailed`
+| The controller pod could not finish. The message names the cause, and the controller retries.
+|===
