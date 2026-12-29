@@ -1,6 +1,6 @@
 = Enable backups
 :description: Enable backups by setting the global.backup.enabled Helm value and choosing storage such as AWS S3, Azure Blob Storage, or a Persistent Volume
-:revdate: 2026-12-07
+:revdate: 2026-12-29
 :page-revdate: {revdate}
 
 [NOTE]
@@ -614,4 +614,73 @@ To disable scheduled Elasticsearch snapshots, set the Helm value `backup.elastic
 backup:
   elasticsearch:
     enabled: false
+----
+
+== Troubleshooting
+
+=== S3 Proxy runs out of memory
+
+All backups pass through S3 Proxy. Its memory use depends on the storage backend and the size of the backups, so the default memory limit can be too low for some installations. Azure Blob Storage backends with large StackGraph backups are known to need more memory than the default.
+
+When S3 Proxy runs out of memory, the container restarts while a backup is running and the backup job fails. Check the container's last termination state:
+
+[,bash]
+----
+kubectl --namespace suse-observability describe pod -l app.kubernetes.io/component=s3proxy
+----
+
+The S3 Proxy container has run out of memory when `Last State` shows `Reason: OOMKilled`, or when the logs of the previous container contain `java.lang.OutOfMemoryError`:
+
+[,bash]
+----
+kubectl --namespace suse-observability logs deployment/suse-observability-s3proxy --previous
+----
+
+==== Increase the S3 Proxy memory
+
+Set the memory request and limit of S3 Proxy in the Helm `values.yaml` file. The Java heap size is derived from these values, so do not set it separately. Use the same value for the request and the limit:
+
+[,yaml]
+----
+s3proxy:
+  resources:
+    requests:
+      memory: 2Gi
+    limits:
+      memory: 2Gi
+----
+
+Apply the change with `helm upgrade`, using the same values files as for the installation.
+
+==== Check the S3 Proxy memory usage
+
+{stackstate-product-name} monitors itself, so you can check whether the new memory setting is sufficient:
+
+. Open the Kubernetes pods overview, select the cluster and the `suse-observability` namespace, and open the `suse-observability-s3proxy` pod.
+. Compare the memory usage of the `s3proxy` container with its memory limit while a backup runs. The xref:/use/alerting/kubernetes-monitors.adoc#_out_of_memory_for_containers[Out of memory for containers] monitor reports a deviating state when the container is killed for running out of memory.
+
+Alternatively, query the metric in the xref:/use/metrics/k8sTs-explore-metrics.adoc[metrics explorer]:
+
+[,promql]
+----
+container_memory_usage{namespace="suse-observability", container="s3proxy"}
+----
+
+Keep the peak memory usage during a backup well below the limit.
+
+==== Run a StackGraph backup to validate the setting
+
+To test the memory setting without waiting for the next scheduled backup, start a StackGraph backup from the backup CronJob:
+
+[,bash]
+----
+kubectl --namespace suse-observability create job --from=cronjob/suse-observability-backup-sg-v2 manual-backup-sg-v2
+kubectl --namespace suse-observability logs --follow job/manual-backup-sg-v2
+----
+
+While the job runs, check the S3 Proxy memory usage as described in the previous section. The job must complete without S3 Proxy restarting. Delete the job when you have finished:
+
+[,bash]
+----
+kubectl --namespace suse-observability delete job manual-backup-sg-v2
 ----
